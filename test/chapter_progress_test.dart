@@ -258,7 +258,8 @@ void main() {
         ),
         chapterSync: ChapterSyncService(dataSource: fake),
       );
-      await library.init(autoScan: false);
+      // These tests drive the outbox themselves; no start-up sync.
+      await library.init(autoScan: false, autoSyncChapter: false);
       return (library, fake, storage);
     }
 

@@ -53,6 +53,9 @@ class LibraryScannerService {
   }
 
   final MetadataExtractor _metadataExtractor;
+
+  /// Reads tags, chapters and covers; also used on downloaded Drive books.
+  MetadataExtractor get metadataExtractor => _metadataExtractor;
   final bool Function() _isAndroid;
   final Future<bool> Function()? _permissionRequester;
   final Future<String> Function()? _defaultFolderResolver;

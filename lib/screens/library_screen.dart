@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/app_settings.dart';
 import '../models/audiobook.dart';
-import '../services/library_scanner_service.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
 import '../theme/chapter_theme.dart';
@@ -15,6 +13,7 @@ import '../theme/chapter_typography.dart';
 import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/chapter_components.dart';
+import '../widgets/library_empty_state.dart';
 import '../widgets/status_menu_button.dart';
 import 'book_detail_screen.dart';
 import 'settings_screen.dart';
@@ -119,11 +118,11 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
           ),
           IconButton(
-            tooltip: 'Scan Audiobooks Folder',
-            onPressed: library.isScanning
+            tooltip: 'Refresh',
+            onPressed: library.isScanning || library.isSyncingChapter
                 ? null
-                : () => library.scanLibrary(requestPermission: true),
-            icon: library.isScanning
+                : library.refreshLibrary,
+            icon: library.isScanning || library.isSyncingChapter
                 ? const SizedBox(
                     width: 20,
                     height: 20,
@@ -258,7 +257,7 @@ class _ShelfTabBody extends StatelessWidget {
         ),
         LibraryFilter.all => (
           'Your shelf is empty',
-          'Scan your Audiobooks folder to populate your listening library.',
+          'Audiobooks linked in Chapter and files on this phone appear here.',
         ),
       };
       return ChapterEmptyState(
@@ -269,7 +268,7 @@ class _ShelfTabBody extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () => library.scanLibrary(requestPermission: true),
+      onRefresh: library.refreshLibrary,
       child: CustomScrollView(
         slivers: [
           if (library.settings.gridView)
@@ -663,63 +662,13 @@ class _EmptyLibraryView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = library.lastScanStatus;
-    final folder = library.settings.audiobooksFolderPath ?? '/Audiobooks';
-
-    final title = switch (status) {
-      FolderScanStatus.permissionDenied => 'Storage permission needed',
-      FolderScanStatus.folderNotFound => 'Audiobooks folder not found',
-      _ => 'No audiobooks found yet',
-    };
-
-    final body = switch (status) {
-      FolderScanStatus.permissionDenied =>
-        'Allow audio & storage access so Prologue can scan "$folder" and read your track metadata.',
-      FolderScanStatus.folderNotFound =>
-        'Could not find "$folder". Create an "Audiobooks" folder on your phone storage or pick a folder below.',
-      _ =>
-        'Add audio tracks (.mp3, .m4b, .opus, .m4a, .flac, .ogg) into "$folder" to populate your shelf.',
-    };
-
-    return ChapterEmptyState(
-      icon: status == FolderScanStatus.permissionDenied
-          ? Icons.lock_open_rounded
-          : Icons.headphones_rounded,
-      title: title,
-      body: body,
-      actionLabel: library.isScanning ? 'Scanning…' : 'Scan Audiobooks Folder',
-      onAction: library.isScanning
-          ? null
-          : () => library.scanLibrary(requestPermission: true),
-      extraActions: [
-        OutlinedButton.icon(
-          onPressed: () async {
-            final pickedUri = await FilePicker.pickDirectory(
-              dialogTitle: 'Choose audiobooks folder',
-            );
-            final picked = LibraryScannerService.pathFromPickedUri(pickedUri);
-            if (picked != null && picked.isNotEmpty) {
-              await library.setAudiobooksFolder(picked);
-            }
-          },
-          icon: const Icon(Icons.create_new_folder_outlined),
-          label: const Text('Choose Different Folder'),
-        ),
-        const SizedBox(height: ChapterSpacing.xs),
-        TextButton.icon(
-          onPressed: () {
-            if (onOpenSettings != null) {
-              onOpenSettings!();
-            } else {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-              );
-            }
-          },
-          icon: const Icon(Icons.cloud_sync_outlined),
-          label: const Text('Connect Chapter App (Firestore)'),
-        ),
-      ],
+    return LibraryEmptyState(
+      library: library,
+      onOpenSettings:
+          onOpenSettings ??
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+          ),
     );
   }
 }

@@ -238,8 +238,17 @@ class _BookInfoSheet extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        _MetaRow(label: 'File Name', value: book.fileName),
-        _MetaRow(label: 'Folder Path', value: book.filePath),
+        if (book.isDrive)
+          _MetaRow(
+            label: 'Source',
+            value: book.isDownloaded
+                ? 'Google Drive, saved on this phone'
+                : 'Streamed from Google Drive',
+          )
+        else ...[
+          _MetaRow(label: 'File Name', value: book.fileName),
+          _MetaRow(label: 'Folder Path', value: book.filePath),
+        ],
         _MetaRow(
           label: 'Format & Size',
           value:

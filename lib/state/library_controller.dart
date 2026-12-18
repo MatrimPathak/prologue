@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -7,6 +8,7 @@ import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../services/chapter_progress.dart';
 import '../services/chapter_sync_service.dart';
+import '../services/drive_audio_service.dart';
 import '../services/library_scanner_service.dart';
 import '../services/prologue_bridge_service.dart';
 import '../services/storage_service.dart';
@@ -17,12 +19,19 @@ class LibraryController extends ChangeNotifier {
     required this._scanner,
     required this._chapterSync,
     PrologueBridgeService? bridge,
-  }) : _bridge = bridge ?? PrologueBridgeService();
+    DriveDownloadService? driveDownloads,
+  }) : _bridge = bridge ?? PrologueBridgeService(),
+       _driveDownloads = driveDownloads ?? DriveDownloadService();
 
   final LocalStorageService _storage;
   final LibraryScannerService _scanner;
   final ChapterSyncService _chapterSync;
   final PrologueBridgeService _bridge;
+  final DriveDownloadService _driveDownloads;
+
+  /// Drive books downloading now: book id → fraction done (null: unknown).
+  final Map<String, double?> _downloads = {};
+  String? _downloadError;
 
   List<Audiobook> _books = [];
   List<ChapterBookDetails> _chapterBooks = [];
@@ -47,6 +56,15 @@ class LibraryController extends ChangeNotifier {
   LibraryFilter _filter = LibraryFilter.all;
 
   bool get initialized => _initialized;
+
+  /// Whether Drive book [bookId] is downloading.
+  bool isDownloading(String bookId) => _downloads.containsKey(bookId);
+
+  /// How far Drive book [bookId]'s download is (0–1), null when unknown.
+  double? downloadProgress(String bookId) => _downloads[bookId];
+
+  /// Why the last download failed, until the next one starts.
+  String? get downloadError => _downloadError;
   bool get isScanning => _isScanning;
   bool get isSyncingChapter => _isSyncingChapter;
   FolderScanStatus? get lastScanStatus => _lastScanStatus;
@@ -230,7 +248,7 @@ class LibraryController extends ChangeNotifier {
   Future<void> _pushBooksSnapshot() =>
       _bridge.updateBridgeSnapshots(booksJson: Audiobook.encodeList(_books));
 
-  Future<void> init({bool autoScan = true}) async {
+  Future<void> init({bool autoScan = true, bool autoSyncChapter = true}) async {
     _settings = await _storage.loadSettings();
     _books = await _storage.loadAudiobooks();
     _chapterBooks = await _storage.loadChapterBooks();
@@ -256,7 +274,13 @@ class LibraryController extends ChangeNotifier {
       try {
         _chapterSession = await _chapterSync.currentSession(_settings);
         notifyListeners();
-        if (_chapterSession != null) unawaited(flushListeningOutbox());
+        // Signed in: fetch Chapter's books now, so audiobooks linked to
+        // Google Drive appear without a trip to Settings.
+        if (_chapterSession != null && autoSyncChapter) {
+          unawaited(syncWithChapter());
+        } else if (_chapterSession != null) {
+          unawaited(flushListeningOutbox());
+        }
       } catch (_) {
         // Ignore startup session check errors until user opens sync.
       }
@@ -321,7 +345,7 @@ class LibraryController extends ChangeNotifier {
     final result = await _scanner.scanFolder(
       folderPath: folder,
       includeSubfolders: _settings.includeSubfolders,
-      existingBooks: _books,
+      existingBooks: _books.where((b) => !b.isDrive).toList(),
       requestPermission: requestPermission,
     );
 
@@ -333,7 +357,8 @@ class LibraryController extends ChangeNotifier {
       if (_chapterBooks.isNotEmpty) {
         scanned = ChapterBookMatcher.applyMatches(scanned, _chapterBooks);
       }
-      _books = scanned;
+      // Drive books aren't in the folder: they stay as they were.
+      _books = [...scanned, ..._books.where((b) => b.isDrive)];
       await _storage.saveAudiobooks(_books);
       unawaited(_pushBooksSnapshot());
     }
@@ -341,6 +366,18 @@ class LibraryController extends ChangeNotifier {
     _isScanning = false;
     notifyListeners();
     return result;
+  }
+
+  /// Pull to refresh: Chapter's books (and their Drive audiobooks) when
+  /// signed in, and the audiobooks folder when one is in use, without
+  /// asking for storage access on a phone that only streams.
+  Future<void> refreshLibrary() async {
+    if (_chapterSession != null &&
+        _settings.chapterMode != ChapterConnectionMode.disabled) {
+      await syncWithChapter();
+    }
+    final usesFolder = _books.any((b) => !b.isDrive);
+    await scanLibrary(requestPermission: usesFolder);
   }
 
   Future<void> updateBook(Audiobook updated, {bool persist = true}) async {
@@ -747,6 +784,18 @@ class LibraryController extends ChangeNotifier {
       await _storage.saveChapterBooks(fetched);
       await flushListeningOutbox();
 
+      // Books Chapter's admin site links to Google Drive files. When the
+      // catalogue couldn't be read, none are dropped.
+      final drive = reconcileDriveBooks(
+        chapterBooks: fetched,
+        existing: _books,
+        complete: _chapterWarning == null,
+      );
+      for (final gone in drive.removed) {
+        unawaited(_driveDownloads.delete(gone.filePath));
+      }
+      _books = [..._books.where((b) => !b.isDrive), ...drive.books];
+
       if (_books.isNotEmpty) {
         var matched = ChapterBookMatcher.applyMatches(_books, fetched);
         // Pull newer audiobook progress from Chapter when available.
@@ -781,5 +830,81 @@ class LibraryController extends ChangeNotifier {
       _isSyncingChapter = false;
       notifyListeners();
     }
+  }
+
+  /// Saves Drive book [bookId] on the phone for offline listening, then
+  /// reads its length and chapters from the file.
+  Future<void> downloadBook(String bookId) async {
+    final book = findById(bookId);
+    if (book == null || !book.isDrive || book.isDownloaded) return;
+    if (_downloads.containsKey(bookId)) return;
+    _downloadError = null;
+    _downloads[bookId] = null;
+    notifyListeners();
+    var lastShown = -1;
+    try {
+      final path = await _driveDownloads.download(
+        book.driveFileId!,
+        onProgress: (fraction) {
+          // A redraw per percent, not per chunk.
+          final percent = fraction == null ? -1 : (fraction * 100).floor();
+          if (percent == lastShown) return;
+          lastShown = percent;
+          _downloads[bookId] = fraction;
+          notifyListeners();
+        },
+      );
+      if (path == null) return; // Cancelled.
+      final current = findById(bookId);
+      if (current == null) {
+        await _driveDownloads.delete(path);
+        return;
+      }
+      var updated = current.copyWith(
+        filePath: path,
+        fileSizeBytes: await File(path).length(),
+      );
+      try {
+        final tags = await _scanner.metadataExtractor.extractFromFile(
+          File(path),
+        );
+        updated = updated.copyWith(
+          duration: tags.duration,
+          chapters: tags.chapters.isNotEmpty ? tags.chapters : null,
+          bitrate: tags.bitrate,
+          sampleRate: tags.sampleRate,
+          coverPath: tags.coverPath,
+        );
+      } catch (e) {
+        debugPrint('[Drive] Could not read tags of $bookId: $e');
+      }
+      await updateBook(updated);
+    } catch (e) {
+      debugPrint('[Drive] Download of $bookId failed: $e');
+      _downloadError = '$e';
+    } finally {
+      _downloads.remove(bookId);
+      notifyListeners();
+    }
+  }
+
+  /// Stops Drive book [bookId]'s download.
+  void cancelDownload(String bookId) {
+    final book = findById(bookId);
+    if (book?.driveFileId != null) _driveDownloads.cancel(book!.driveFileId!);
+  }
+
+  /// Deletes Drive book [bookId]'s saved copy; it streams again.
+  Future<void> removeDownload(String bookId) async {
+    final book = findById(bookId);
+    if (book == null || !book.isDownloaded) return;
+    await _driveDownloads.delete(book.filePath);
+    await updateBook(
+      Audiobook.fromJson({
+        ...book.toJson(),
+        'filePath': '',
+        'fileSizeBytes': 0,
+      }),
+    );
   }
 }

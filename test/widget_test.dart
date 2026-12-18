@@ -11,6 +11,7 @@ import 'package:prologue/screens/home_screen.dart';
 import 'package:prologue/screens/main_shell.dart';
 import 'package:prologue/screens/player_screen.dart';
 import 'package:prologue/screens/search_screen.dart';
+import 'package:prologue/screens/settings_screen.dart';
 import 'package:prologue/services/chapter_progress.dart';
 import 'package:prologue/services/chapter_sync_service.dart';
 import 'package:prologue/services/library_scanner_service.dart';
@@ -1027,6 +1028,95 @@ void main() {
       expect(find.text('No chapters available'), findsOneWidget);
     },
   );
+
+  testWidgets('An empty shelf offers Chapter first, not a folder scan', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      PrologueApp(
+        storage: InMemoryStorageService(books: const []),
+        scanner: LibraryScannerService(
+          isAndroidOverride: () => false,
+          defaultFolderResolver: () async => '/Audiobooks',
+        ),
+        chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
+        engine: FakeAudioPlayerEngine(),
+        autoScanOnInit: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('empty-connect-chapter')), findsOneWidget);
+    expect(find.text('Connect Chapter'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_open_rounded), findsNothing);
+    expect(find.text('Scan Audiobooks'), findsNothing);
+    expect(find.text('Choose Folder'), findsNothing);
+
+    await tester.tap(find.text('Connect Chapter'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+  });
+
+  testWidgets('A Drive book shows it streams and offers a download', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final storage = InMemoryStorageService(
+      books: [
+        const Audiobook(
+          id: 'drive_x',
+          filePath: '',
+          fileName: 'Google Drive',
+          fileSizeBytes: 0,
+          title: 'Dune',
+          driveFileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz012345',
+          chapterMatchManual: true,
+          chapterMatch: ChapterBookDetails(
+            workId: 'w_dune',
+            title: 'Dune',
+            authors: ['Frank Herbert'],
+            audioDurationSec: 3600,
+          ),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      PrologueApp(
+        storage: storage,
+        scanner: LibraryScannerService(
+          isAndroidOverride: () => false,
+          defaultFolderResolver: () async => '/Audiobooks',
+        ),
+        chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
+        engine: FakeAudioPlayerEngine(),
+        autoScanOnInit: false,
+        initialTab: 1,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dune'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('drive-download')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Streaming from Google Drive'), findsOneWidget);
+    expect(find.text('Streamed from Google Drive'), findsOneWidget);
+    expect(find.text('Folder Path'), findsNothing);
+    // Its Chapter link is set in the admin site, not here.
+    expect(find.text('Unlink'), findsNothing);
+  });
 
   testWidgets(
     'BookDetailScreen Chapters menu (including Mark this and previous), In this series tab, and MiniPlayerBar swipe work cleanly',
