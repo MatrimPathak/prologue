@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -57,6 +59,8 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_updateAppBarTitle);
+    // A streamed book's chapters, ahead of the others still to be read.
+    unawaited(context.read<LibraryController>().readChaptersOf(widget.bookId));
   }
 
   @override
@@ -643,7 +647,7 @@ class _AboutTabBody extends StatelessWidget {
               if (book.isDrive && !book.isDownloaded)
                 const _DetailFactRow(
                   label: 'Format',
-                  value: 'Streamed from Google Drive',
+                  value: 'Streamed',
                 )
               else
                 _DetailFactRow(
@@ -669,7 +673,7 @@ class _AboutTabBody extends StatelessWidget {
           ),
         ),
         if (book.isDrive) ...[
-          const _SectionHeading('Google Drive'),
+          const _SectionHeading('Listening offline'),
           _DriveCard(book: book, library: library),
         ],
         const _SectionHeading('Chapter Link'),
@@ -864,6 +868,21 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
               ],
           ],
         ],
+      );
+    }
+
+    if (book.chapters.isEmpty && library.chaptersPending(book.id)) {
+      return const Padding(
+        padding: EdgeInsets.all(ChapterSpacing.xxl),
+        child: Column(
+          key: Key('book-detail-chapters-reading'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: ChapterSpacing.md),
+            Text('Getting chapters…'),
+          ],
+        ),
       );
     }
 
@@ -2179,7 +2198,7 @@ class _DriveCard extends StatelessWidget {
           )
         : (
             Icons.cloud_rounded,
-            'Streaming from Google Drive',
+            'Streamed',
             'Needs a connection while listening. Download it to listen offline.',
           );
     return ChapterCard(

@@ -1089,7 +1089,7 @@ void main() {
         const Audiobook(
           id: 'drive_x',
           filePath: '',
-          fileName: 'Google Drive',
+          fileName: 'Streamed',
           fileSizeBytes: 0,
           title: 'Dune',
           driveFileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz012345',
@@ -1125,8 +1125,9 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('Streaming from Google Drive'), findsOneWidget);
-    expect(find.text('Streamed from Google Drive'), findsOneWidget);
+    expect(find.text('Streamed'), findsWidgets);
+    expect(find.textContaining('Google'), findsNothing);
+    expect(find.textContaining('Drive'), findsNothing);
     expect(find.text('Folder Path'), findsNothing);
     // Its Chapter link is set in the admin site, not here.
     expect(find.text('Unlink'), findsNothing);

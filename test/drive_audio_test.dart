@@ -296,6 +296,15 @@ void main() {
       expect(library.countForFilter(LibraryFilter.unstarted), 0);
     });
 
+    test('looks for a streamed book\'s chapters once', () async {
+      await library.syncWithChapter();
+      final id = driveBookId(_a);
+      // The test server sends whole files, not ranges: nothing is read.
+      await library.readChaptersOf(id);
+      expect(library.findById(id)!.chapters, isEmpty);
+      expect(library.chaptersPending(id), isFalse);
+    });
+
     test('downloads a Drive book, then removes the download', () async {
       body = List<int>.generate(4096, (i) => i % 256);
       await library.syncWithChapter();
@@ -326,7 +335,7 @@ void main() {
 
       await library.downloadBook(id);
       expect(library.findById(id)!.isDownloaded, isFalse);
-      expect(library.downloadError, contains('Anyone with the link'));
+      expect(library.downloadError, contains("isn't shared for listening"));
       contentType = ContentType.binary;
     });
   });

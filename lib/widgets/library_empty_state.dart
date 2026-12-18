@@ -31,8 +31,7 @@ class LibraryEmptyState extends StatelessWidget {
         icon: Icons.headphones_outlined,
         title: 'Your shelf is empty',
         body:
-            'Connect Chapter to listen to the audiobooks linked to its books, '
-            'streamed from Google Drive.',
+            'Connect Chapter to listen to the audiobooks linked to its books.',
         actionLabel: 'Connect Chapter',
         onAction: onOpenSettings,
       );
@@ -46,7 +45,7 @@ class LibraryEmptyState extends StatelessWidget {
       body: problem != null && !syncing
           ? "Couldn't get your audiobooks from Chapter: $problem"
           : "Audiobooks appear here once an audiobook edition in Chapter's "
-                'admin site has Google Drive files.',
+                'admin site has audio files.',
       actionLabel: syncing ? 'Syncing…' : 'Sync with Chapter',
       onAction: syncing ? null : library.syncWithChapter,
     );

@@ -851,6 +851,65 @@ class LibraryController extends ChangeNotifier {
       _isSyncingChapter = false;
       notifyListeners();
     }
+    unawaited(readDriveChapters());
+  }
+
+  /// Drive files whose chapters were looked for since the app started.
+  final _chaptersTried = <String>{};
+  final _chaptersReading = <String, Future<void>>{};
+  Future<void>? _readingChapters;
+
+  /// Whether Drive book [bookId]'s chapters are still to be read from Drive.
+  bool chaptersPending(String bookId) {
+    final book = findById(bookId);
+    return book != null &&
+        book.isDrive &&
+        book.chapters.isEmpty &&
+        !_chaptersTried.contains(book.driveFileId);
+  }
+
+  /// Reads the chapters of streamed Drive books that have none yet, one book
+  /// at a time, from the parts of each file that hold them. A file is tried
+  /// once per app start, so one without chapters isn't read again and again.
+  Future<void> readDriveChapters() => _readingChapters ??= _readDriveChapters()
+      .whenComplete(() => _readingChapters = null);
+
+  Future<void> _readDriveChapters() async {
+    while (true) {
+      final book = _books
+          .where(
+            (b) =>
+                chaptersPending(b.id) &&
+                !_chaptersReading.containsKey(b.driveFileId),
+          )
+          .firstOrNull;
+      if (book == null) return;
+      await readChaptersOf(book.id);
+    }
+  }
+
+  /// Reads Drive book [bookId]'s chapters now, ahead of the others: for the
+  /// book being looked at. Does nothing when they're read or being read.
+  Future<void> readChaptersOf(String bookId) {
+    final book = findById(bookId);
+    if (book == null || !chaptersPending(bookId)) return Future.value();
+    final fileId = book.driveFileId!;
+    return _chaptersReading[fileId] ??= () async {
+      try {
+        final chapters = await _driveDownloads.readChapters(fileId);
+        final current = findById(bookId);
+        if (chapters.isNotEmpty &&
+            current != null &&
+            current.chapters.isEmpty) {
+          await updateBook(current.copyWith(chapters: chapters));
+        }
+      } catch (e) {
+        debugPrint('[Drive] Could not read chapters of $fileId: $e');
+      }
+      _chaptersTried.add(fileId);
+      _chaptersReading.remove(fileId);
+      notifyListeners();
+    }();
   }
 
   /// [book] marked finished when Chapter has it as read, or when its

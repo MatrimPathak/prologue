@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/audiobook.dart';
+import 'chapter_extractor.dart';
 
 /// Audiobooks streamed from Google Drive.
 ///
@@ -66,7 +68,7 @@ String driveBookId(String fileId) => 'drive_$fileId';
             Audiobook(
               id: id,
               filePath: '',
-              fileName: 'Google Drive',
+              fileName: 'Streamed',
               fileSizeBytes: 0,
               title: title,
               author: cb.authors.isEmpty ? null : cb.authorsLabel,
@@ -123,6 +125,19 @@ class DriveDownloadService {
     return dir;
   }
 
+  /// The chapters embedded in Drive file [fileId], read without
+  /// downloading it: only the parts that hold them are fetched. Empty when
+  /// it has none; throws when the file can't be read.
+  Future<List<AudiobookChapter>> readChapters(String fileId) async {
+    final client = _clientFactory();
+    try {
+      final source = HttpRangeSource(client, _uriFor(fileId));
+      return await ChapterExtractor.extractChaptersFrom(source);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Where Drive file [fileId] is saved once downloaded, as [extension].
   /// The extension matters: players pick a decoder from it (iOS does).
   Future<String> pathFor(String fileId, String extension) async =>
@@ -144,15 +159,15 @@ class DriveDownloadService {
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<void>();
         throw DriveFileUnavailable(
-          'Google Drive refused the download (HTTP ${response.statusCode}).',
+          "Couldn't download the audiobook (HTTP ${response.statusCode}).",
         );
       }
       final type = response.headers.contentType?.mimeType ?? '';
       if (type == 'text/html') {
         await response.drain<void>();
         throw const DriveFileUnavailable(
-          "Google Drive didn't send the audio. Check the file is shared with "
-          '"Anyone with the link".',
+          "Couldn't download the audiobook: the audio file isn't shared for "
+          'listening. Check its link in Chapter\'s admin site.',
         );
       }
       final total = response.contentLength > 0 ? response.contentLength : null;
@@ -262,5 +277,81 @@ Future<String?> audioExtensionFromBytes(File file) async {
     return null;
   } finally {
     await raf.close();
+  }
+}
+
+/// A file at [uri] read in ranges (HTTP `Range`), as a [ByteSource]. Reads
+/// go by [blockSize] blocks, each fetched once, and stop at [maxBytes] so a
+/// file laid out badly can't turn into a whole download.
+class HttpRangeSource implements ByteSource {
+  HttpRangeSource(
+    this._client,
+    this._uri, {
+    this.blockSize = 64 * 1024,
+    this.maxBytes = 16 * 1024 * 1024,
+  });
+
+  final HttpClient _client;
+  final Uri _uri;
+  final int blockSize;
+  final int maxBytes;
+  final _blocks = <int, Uint8List>{};
+  int? _length;
+  var _fetched = 0;
+
+  @override
+  Future<int> length() async {
+    if (_length == null) await _block(0);
+    return _length!;
+  }
+
+  @override
+  Future<Uint8List> read(int offset, int length) async {
+    final total = await this.length();
+    final end = (offset + length).clamp(0, total);
+    if (offset >= end) return Uint8List(0);
+    final out = BytesBuilder(copy: false);
+    for (var b = offset ~/ blockSize; b * blockSize < end; b++) {
+      final block = await _block(b);
+      final from = (offset - b * blockSize).clamp(0, block.length);
+      final to = (end - b * blockSize).clamp(0, block.length);
+      out.add(Uint8List.sublistView(block, from, to));
+    }
+    return out.takeBytes();
+  }
+
+  Future<Uint8List> _block(int index) async {
+    final cached = _blocks[index];
+    if (cached != null) return cached;
+    if (_fetched >= maxBytes) {
+      throw StateError('Read more than $maxBytes bytes looking for chapters');
+    }
+    final start = index * blockSize;
+    final request = await _client.getUrl(_uri);
+    request.headers.set(
+      HttpHeaders.rangeHeader,
+      'bytes=$start-${start + blockSize - 1}',
+    );
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.partialContent) {
+      await response.drain<void>();
+      throw HttpException(
+        'Range request answered ${response.statusCode}',
+        uri: _uri,
+      );
+    }
+    // "bytes 0-65535/1729958716": the size after the slash.
+    final range = response.headers.value(HttpHeaders.contentRangeHeader);
+    final size = int.tryParse(range?.split('/').last ?? '');
+    if (size == null) {
+      await response.drain<void>();
+      throw HttpException('No file size in "$range"', uri: _uri);
+    }
+    _length = size;
+    final bytes = BytesBuilder(copy: false);
+    await response.forEach(bytes.add);
+    final block = bytes.takeBytes();
+    _fetched += block.length;
+    return _blocks[index] = block;
   }
 }

@@ -242,8 +242,8 @@ class _BookInfoSheet extends StatelessWidget {
           _MetaRow(
             label: 'Source',
             value: book.isDownloaded
-                ? 'Google Drive, saved on this phone'
-                : 'Streamed from Google Drive',
+                ? 'Streamed, saved on this phone'
+                : 'Streamed',
           )
         else ...[
           _MetaRow(label: 'File Name', value: book.fileName),
