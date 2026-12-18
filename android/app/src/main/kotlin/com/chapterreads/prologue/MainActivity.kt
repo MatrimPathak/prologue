@@ -8,6 +8,7 @@ import android.os.Bundle
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
@@ -51,89 +52,87 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, LINKS_CHANNEL).setStreamHandler(linksStreamHandler())
+        MethodChannel(messenger, BRIDGE_CHANNEL).setMethodCallHandler { call, result ->
+            handleBridgeCall(call, result)
+        }
+    }
 
-        EventChannel(flutterEngine.dartExecutor.binaryMessenger, LINKS_CHANNEL)
-            .setStreamHandler(object : EventChannel.StreamHandler {
-                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                    linksSink = events
-                }
+    private fun linksStreamHandler() = object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+            linksSink = events
+        }
 
-                override fun onCancel(arguments: Any?) {
-                    linksSink = null
-                }
-            })
+        override fun onCancel(arguments: Any?) {
+            linksSink = null
+        }
+    }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BRIDGE_CHANNEL)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getInstalledChapterPackage" -> {
-                        result.success(findInstalledChapterPackage())
-                    }
-                    "getInitialLink" -> {
-                        val link = initialLink
-                        initialLink = null
-                        result.success(link)
-                    }
-                    "openInChapter" -> {
-                        val workId = call.argument<String>("workId").orEmpty()
-                        val targetPkg = findInstalledChapterPackage()
-                        if (targetPkg == null || workId.isEmpty()) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        val uri = Uri.parse("chapter://book/${Uri.encode(workId)}")
-                        val launchIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                            setPackage(targetPkg)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        try {
-                            startActivity(launchIntent)
-                            result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
-                        }
-                    }
-                    "requestChapterAuth" -> {
-                        val preferredPkg = call.argument<String>("packageName")
-                            ?: findInstalledChapterPackage()
-                        if (preferredPkg == null) {
-                            result.success(mapOf("installed" to false, "approved" to false))
-                            return@setMethodCallHandler
-                        }
-                        if (pendingAuthResult != null) {
-                            result.error("BUSY", "Chapter link already in progress", null)
-                            return@setMethodCallHandler
-                        }
-                        val linkIntent = Intent("com.chapterreads.chapter.ACTION_LINK_PROLOGUE").apply {
-                            setPackage(preferredPkg)
-                        }
-                        try {
-                            pendingAuthResult = result
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(linkIntent, REQ_LINK_CHAPTER)
-                        } catch (e: Exception) {
-                            pendingAuthResult = null
-                            result.success(
-                                mapOf(
-                                    "installed" to true,
-                                    "approved" to false,
-                                    "error" to (e.message ?: "Unable to launch Chapter")
-                                )
-                            )
-                        }
-                    }
-                    "updateBridgeSnapshots" -> {
-                        call.argument<String>("booksJson")?.let {
-                            PrologueBridgeState.booksJson = it
-                        }
-                        call.argument<String>("nowPlayingJson")?.let {
-                            PrologueBridgeState.nowPlayingJson = it
-                        }
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
+    private fun handleBridgeCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getInstalledChapterPackage" -> result.success(findInstalledChapterPackage())
+            "getInitialLink" -> {
+                val link = initialLink
+                initialLink = null
+                result.success(link)
             }
+            "openInChapter" -> result.success(openInChapter(call.argument<String>("workId").orEmpty()))
+            "requestChapterAuth" -> requestChapterAuth(call.argument<String>("packageName"), result)
+            "updateBridgeSnapshots" -> {
+                call.argument<String>("booksJson")?.let { PrologueBridgeState.booksJson = it }
+                call.argument<String>("nowPlayingJson")?.let { PrologueBridgeState.nowPlayingJson = it }
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    /** Opens the book's page in Chapter; false when Chapter or the id is missing. */
+    private fun openInChapter(workId: String): Boolean {
+        val targetPkg = findInstalledChapterPackage()
+        if (targetPkg == null || workId.isEmpty()) return false
+        val uri = Uri.parse("chapter://book/${Uri.encode(workId)}")
+        val launchIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(targetPkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            startActivity(launchIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Asks Chapter to approve the link; the answer arrives in onActivityResult. */
+    private fun requestChapterAuth(packageName: String?, result: MethodChannel.Result) {
+        val preferredPkg = packageName ?: findInstalledChapterPackage()
+        if (preferredPkg == null) {
+            result.success(mapOf("installed" to false, "approved" to false))
+            return
+        }
+        if (pendingAuthResult != null) {
+            result.error("BUSY", "Chapter link already in progress", null)
+            return
+        }
+        val linkIntent = Intent("com.chapterreads.chapter.ACTION_LINK_PROLOGUE").apply {
+            setPackage(preferredPkg)
+        }
+        try {
+            pendingAuthResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(linkIntent, REQ_LINK_CHAPTER)
+        } catch (e: Exception) {
+            pendingAuthResult = null
+            result.success(
+                mapOf(
+                    "installed" to true,
+                    "approved" to false,
+                    "error" to (e.message ?: "Unable to launch Chapter")
+                )
+            )
+        }
     }
 
     private fun findInstalledChapterPackage(): String? {

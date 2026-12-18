@@ -98,54 +98,67 @@ class PrologueContentProvider : ContentProvider() {
         title: String,
         authors: List<String>,
     ): JSONObject? {
-        val raw = loadBooksJson()
+        val books = parseBooks() ?: return null
+        val match = findByWorkId(books, workId) ?: findByTitle(books, title, authors)
+        return match?.let { toSummaryJson(it) }
+    }
+
+    private fun parseBooks(): List<JSONObject>? {
         val arr = try {
-            JSONArray(raw)
+            JSONArray(loadBooksJson())
         } catch (_: Exception) {
             return null
         }
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
 
-        // 1. Exact linked workId match.
-        if (workId.isNotEmpty()) {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val match = obj.optJSONObject("chapterMatch")
-                if (match != null && match.optString("workId") == workId) {
-                    return toSummaryJson(obj)
-                }
-            }
+    /** 1. A book already linked to this Chapter work. */
+    private fun findByWorkId(books: List<JSONObject>, workId: String): JSONObject? {
+        if (workId.isEmpty()) return null
+        return books.firstOrNull {
+            it.optJSONObject("chapterMatch")?.optString("workId") == workId
         }
+    }
 
-        // 2. Normalized title (+ optional author) fallback match.
+    /**
+     * 2. A book with the same title, preferring one whose author matches too.
+     * A book with no author to compare is used only if none matches by author.
+     */
+    private fun findByTitle(
+        books: List<JSONObject>,
+        title: String,
+        authors: List<String>,
+    ): JSONObject? {
         val targetTitle = normalizeText(title)
         if (targetTitle.isEmpty()) return null
         val targetAuthors = authors.map { normalizeText(it) }.filter { it.isNotEmpty() }
 
         var titleOnlyCandidate: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val bookTitle = normalizeText(
-                obj.optJSONObject("chapterMatch")?.optString("title")?.takeIf { it.isNotBlank() }
-                    ?: obj.optString("title")
-            )
-            if (bookTitle.isEmpty()) continue
-            val titlesMatch = bookTitle == targetTitle ||
-                (bookTitle.length >= 6 && targetTitle.length >= 6 &&
-                    (bookTitle.contains(targetTitle) || targetTitle.contains(bookTitle)))
-            if (!titlesMatch) continue
-
+        for (obj in books) {
+            if (!titlesMatch(normalizeText(bookTitleOf(obj)), targetTitle)) continue
             val bookAuthor = normalizeText(obj.optString("author"))
-            if (targetAuthors.isNotEmpty() && bookAuthor.isNotEmpty()) {
-                val authorMatch = targetAuthors.any {
-                    bookAuthor.contains(it) || it.contains(bookAuthor)
-                }
-                if (authorMatch) return toSummaryJson(obj)
-            } else {
+            if (targetAuthors.isEmpty() || bookAuthor.isEmpty()) {
                 titleOnlyCandidate = titleOnlyCandidate ?: obj
+            } else if (authorsMatch(bookAuthor, targetAuthors)) {
+                return obj
             }
         }
-        return titleOnlyCandidate?.let { toSummaryJson(it) }
+        return titleOnlyCandidate
     }
+
+    private fun bookTitleOf(obj: JSONObject): String =
+        obj.optJSONObject("chapterMatch")?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: obj.optString("title")
+
+    private fun titlesMatch(bookTitle: String, targetTitle: String): Boolean {
+        if (bookTitle.isEmpty()) return false
+        if (bookTitle == targetTitle) return true
+        val longEnough = bookTitle.length >= 6 && targetTitle.length >= 6
+        return longEnough && (bookTitle.contains(targetTitle) || targetTitle.contains(bookTitle))
+    }
+
+    private fun authorsMatch(bookAuthor: String, targetAuthors: List<String>): Boolean =
+        targetAuthors.any { bookAuthor.contains(it) || it.contains(bookAuthor) }
 
     private fun toSummaryJson(obj: JSONObject): JSONObject {
         val chapters = obj.optJSONArray("chapters") ?: JSONArray()
