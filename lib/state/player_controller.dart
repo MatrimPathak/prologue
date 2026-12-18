@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../services/audio_player_service.dart';
 import 'library_controller.dart';
@@ -14,6 +16,10 @@ class PlayerController extends ChangeNotifier {
       onSkipToPrevious: () => hasChapters ? previousChapter() : skipBackward(),
       onSkipToNext: () => hasChapters ? nextChapter() : skipForward(),
       onSeekAbsolute: seekTo,
+    );
+    _engine.configureBridgeCallbacks(
+      onPlayFromMediaId: _handleBridgePlayFromMediaId,
+      onBridgeCommand: _handleBridgeCommand,
     );
     _library.addListener(_onLibraryChanged);
     _bindStreams();
@@ -41,6 +47,14 @@ class PlayerController extends ChangeNotifier {
 
   DateTime _lastPersistedAt = DateTime.fromMillisecondsSinceEpoch(0);
   final List<StreamSubscription<dynamic>> _subs = [];
+
+  // Direct listening session tracking for automatic Chapter stats/progress sync.
+  String? _sessionBookId;
+  DateTime? _sessionStartedAt;
+  Duration _sessionStartPosition = Duration.zero;
+  DateTime? _activeSegmentStartedAt;
+  int _accumulatedActiveMs = 0;
+  bool _managedByExternalReadingMode = false;
 
   String? get currentBookId => _currentBookId;
   bool get isPlayerOpen => _isPlayerOpen;
@@ -149,9 +163,14 @@ class PlayerController extends ChangeNotifier {
       _engine.playingStream.listen((playing) {
         if (_isPlaying != playing) {
           _isPlaying = playing;
-          if (!playing) {
+          if (playing) {
+            _onPlaybackResumed();
+          } else {
+            _onPlaybackPaused();
             unawaited(_persistNow());
+            unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
           }
+          _pushNowPlayingSnapshot();
           notifyListeners();
         }
       }),
@@ -192,6 +211,8 @@ class PlayerController extends ChangeNotifier {
     }
 
     if (!isSameBook) {
+      await _flushDirectSessionIfNeeded(isCompleted: false);
+      _resetSessionTracking();
       await _persistNow();
       if (requestId != _openRequestId) return;
     }
@@ -758,11 +779,191 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  Future<void> _handleBridgePlayFromMediaId(
+    String mediaId,
+    Map<String, dynamic>? extras,
+  ) async {
+    await _handleBridgeCommand('start_book', {
+      'bookId': mediaId,
+      'workId': mediaId,
+      ...?extras,
+    });
+  }
+
+  Future<dynamic> _handleBridgeCommand(
+    String name,
+    Map<String, dynamic>? extras,
+  ) async {
+    switch (name) {
+      case 'start_book':
+        final bookId = extras?['bookId'] as String?;
+        final workId = extras?['workId'] as String?;
+        final title = extras?['title'] as String?;
+        final positionMs = (extras?['positionMs'] as num?)?.toInt();
+        final autoPlay = extras?['autoPlay'] != false;
+        final fromReadingMode = extras?['fromReadingMode'] == true;
+
+        final book = _library.findForBridge(
+          bookId: bookId,
+          workId: workId,
+          title: title,
+        );
+        if (book == null) {
+          return {'found': false};
+        }
+
+        _managedByExternalReadingMode = fromReadingMode;
+        await openBook(book, autoPlay: false);
+        if (positionMs != null && positionMs >= 0) {
+          await seekTo(Duration(milliseconds: positionMs));
+        }
+        if (autoPlay && !_isPlaying) {
+          await openBook(book, autoPlay: true);
+        }
+        return _buildBridgeSnapshot();
+      case 'seek_book':
+        final positionMs = (extras?['positionMs'] as num?)?.toInt();
+        if (positionMs != null) {
+          await seekTo(Duration(milliseconds: positionMs));
+        }
+        return _buildBridgeSnapshot();
+      case 'set_speed':
+        final speed = (extras?['speed'] as num?)?.toDouble();
+        if (speed != null) {
+          await setSpeed(speed);
+        }
+        return _buildBridgeSnapshot();
+      case 'skip_chapter':
+        final next = extras?['next'] != false;
+        if (next) {
+          await nextChapter();
+        } else {
+          await previousChapter();
+        }
+        return _buildBridgeSnapshot();
+      case 'pause_and_snapshot':
+        if (_isPlaying) {
+          await _engine.pause();
+        }
+        await _persistNow();
+        final snap = _buildBridgeSnapshot();
+        _managedByExternalReadingMode = false;
+        _resetSessionTracking();
+        return snap;
+      case 'release_reading_mode':
+        _managedByExternalReadingMode = false;
+        return _buildBridgeSnapshot();
+      case 'get_snapshot':
+        return _buildBridgeSnapshot();
+      default:
+        return null;
+    }
+  }
+
+  Map<String, dynamic> _buildBridgeSnapshot() {
+    final book = currentBook;
+    if (book == null) return const {'hasBook': false};
+    final dur = duration ?? book.effectiveDuration;
+    return {
+      'hasBook': true,
+      'bookId': book.id,
+      'workId': book.chapterMatch?.workId ?? '',
+      'title': book.displayTitle,
+      'author': book.displayAuthor,
+      'positionMs': _position.inMilliseconds,
+      'durationMs': dur?.inMilliseconds ?? 0,
+      'chapterIndex': currentChapterIndex,
+      'chapterCount': book.chapters.length,
+      'chapterTitle': currentChapter?.title ?? '',
+      'chapterStartMs': chapterStart.inMilliseconds,
+      'chapterEndMs': chapterEnd.inMilliseconds,
+      'playbackSpeed': _speed,
+      'isPlaying': _isPlaying,
+      'isCompleted': book.isCompleted,
+      'completedChapters': book.completedChapters,
+    };
+  }
+
+  void _pushNowPlayingSnapshot() {
+    unawaited(
+      _library.bridge.updateBridgeSnapshots(
+        nowPlayingJson: jsonEncode(_buildBridgeSnapshot()),
+      ),
+    );
+  }
+
+  void _onPlaybackResumed() {
+    final now = DateTime.now();
+    if (_sessionBookId != _currentBookId || _sessionStartedAt == null) {
+      _sessionBookId = _currentBookId;
+      _sessionStartedAt = now;
+      _sessionStartPosition = _position;
+      _accumulatedActiveMs = 0;
+    }
+    _activeSegmentStartedAt ??= now;
+  }
+
+  void _onPlaybackPaused() {
+    if (_activeSegmentStartedAt != null) {
+      final elapsed = DateTime.now()
+          .difference(_activeSegmentStartedAt!)
+          .inMilliseconds;
+      if (elapsed > 0) {
+        _accumulatedActiveMs += elapsed;
+      }
+      _activeSegmentStartedAt = null;
+    }
+  }
+
+  void _resetSessionTracking() {
+    _sessionBookId = null;
+    _sessionStartedAt = null;
+    _sessionStartPosition = Duration.zero;
+    _activeSegmentStartedAt = null;
+    _accumulatedActiveMs = 0;
+  }
+
+  Future<void> _flushDirectSessionIfNeeded({required bool isCompleted}) async {
+    if (_managedByExternalReadingMode) return;
+    _onPlaybackPaused();
+    final bookId = _sessionBookId ?? _currentBookId;
+    final startedAt = _sessionStartedAt;
+    if (bookId == null || startedAt == null) return;
+    final book = _library.findById(bookId);
+    if (book == null || book.chapterMatch == null) {
+      if (isCompleted) _resetSessionTracking();
+      return;
+    }
+
+    final activeSec = (_accumulatedActiveMs / 1000).round();
+    if (!isCompleted && activeSec < 10) return;
+
+    final endedAt = DateTime.now();
+    final startPos = _sessionStartPosition;
+    final endPos = isCompleted ? (duration ?? _position) : _position;
+
+    // Reset before network call so concurrent triggers don't double-submit.
+    _resetSessionTracking();
+
+    await _library.recordDirectSessionToChapter(
+      book: book,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      activeDurationSec: activeSec,
+      startPosition: startPos,
+      endPosition: endPos,
+      isCompleted: isCompleted,
+    );
+  }
+
   Future<void> _handlePlaybackCompleted() async {
     _isPlaying = false;
     final book = currentBook;
     final bookId = _currentBookId;
-    if (_sleepAtEndOfBook) {
+    // A book split across files (Binding 13 Part One, Part Two) carries on
+    // into its next part; "sleep at end of book" waits for the last one.
+    final next = book == null ? null : _nextAudioPart(book);
+    if (_sleepAtEndOfBook && next == null) {
       _sleepAtEndOfBook = false;
     }
     if (bookId != null) {
@@ -790,8 +991,21 @@ class PlayerController extends ChangeNotifier {
           lastPlayedAt: DateTime.now(),
         );
       }
+      await _flushDirectSessionIfNeeded(isCompleted: true);
     }
+    _pushNowPlayingSnapshot();
     notifyListeners();
+    if (next != null) {
+      final latest = _library.findById(next.id) ?? next;
+      await openBook(latest, autoPlay: true);
+    }
+  }
+
+  /// The part after [book] when it is one file of a split book.
+  Audiobook? _nextAudioPart(Audiobook book) {
+    final parts = audioPartsOf(book, _library.allBooks);
+    final i = parts.indexWhere((e) => e.$2.id == book.id);
+    return i >= 0 && i + 1 < parts.length ? parts[i + 1].$2 : null;
   }
 
   @override

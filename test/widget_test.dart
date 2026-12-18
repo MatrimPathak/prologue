@@ -1,16 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:prologue/main.dart';
 import 'package:prologue/models/app_settings.dart';
 import 'package:prologue/models/audiobook.dart';
 import 'package:prologue/screens/book_detail_screen.dart';
+import 'package:prologue/screens/home_screen.dart';
+import 'package:prologue/screens/main_shell.dart';
 import 'package:prologue/screens/player_screen.dart';
+import 'package:prologue/screens/search_screen.dart';
+import 'package:prologue/services/chapter_progress.dart';
 import 'package:prologue/services/chapter_sync_service.dart';
 import 'package:prologue/services/library_scanner_service.dart';
 import 'package:prologue/services/storage_service.dart';
+import 'package:prologue/state/player_controller.dart';
 import 'package:prologue/theme/chapter_theme.dart';
 import 'package:prologue/theme/cover_palette.dart';
 import 'package:prologue/widgets/book_cover.dart';
+import 'package:prologue/widgets/chapter_components.dart';
 import 'package:prologue/widgets/mini_player_bar.dart';
 
 import 'player_and_storage_test.dart';
@@ -50,6 +59,17 @@ class InMemoryStorageService extends LocalStorageService {
   @override
   Future<void> saveChapterBooks(List<ChapterBookDetails> books) async {
     _chapterBooks = List.of(books);
+  }
+
+  List<ListeningSession> _outbox = [];
+
+  @override
+  Future<List<ListeningSession>> loadListeningOutbox() async =>
+      List.of(_outbox);
+
+  @override
+  Future<void> saveListeningOutbox(List<ListeningSession> sessions) async {
+    _outbox = List.of(sessions);
   }
 }
 
@@ -95,15 +115,19 @@ void main() {
         chapterSync: chapterSync,
         engine: engine,
         autoScanOnInit: false,
+        initialTab: 1,
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Prologue'), findsOneWidget);
     expect(find.text('Dune'), findsOneWidget);
     expect(find.text('Mistborn'), findsOneWidget);
 
-    // Search filters library cleanly.
+    // App bar search action opens SearchScreen.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchScreen), findsOneWidget);
+
     await tester.enterText(find.byType(TextField), 'Sanderson');
     await tester.pumpAndSettle();
     expect(find.text('Mistborn'), findsOneWidget);
@@ -113,7 +137,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Mistborn'));
+    await tester.tap(find.text('Mistborn').first);
     await tester.pumpAndSettle();
 
     expect(engine.isPlaying, isFalse);
@@ -510,6 +534,7 @@ void main() {
         chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
         engine: FakeAudioPlayerEngine(),
         autoScanOnInit: false,
+        initialTab: 1,
       );
 
       await tester.pumpWidget(library);
@@ -590,11 +615,11 @@ void main() {
       expect(find.byType(PlayerScreen), findsOneWidget);
       expect(engine.isPlaying, isFalse);
 
-      // Single back returns directly to Library home screen.
+      // Single back returns directly to Home screen.
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(PlayerScreen), findsNothing);
-      expect(find.text('Prologue'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsOneWidget);
     },
   );
 
@@ -635,6 +660,7 @@ void main() {
           chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
           engine: engine,
           autoScanOnInit: false,
+          initialTab: 1,
         ),
       );
       await tester.pumpAndSettle();
@@ -668,23 +694,16 @@ void main() {
       expect(find.text('Details'), findsOneWidget);
       expect(find.byType(MiniPlayerBar), findsOneWidget);
 
-      final detailStatusFinder = find.text('0% completed · 45h left');
+      // Not started: no progress bar or percentage, just the length.
+      final detailStatusFinder = find.text('Not started · 45h');
       final detailProgressFinder = find.descendant(
         of: find.byType(BookDetailScreen),
         matching: find.byType(LinearProgressIndicator),
       );
       final detailPlayFinder = find.byKey(const Key('book-detail-play-button'));
       expect(detailStatusFinder, findsOneWidget);
-      expect(detailProgressFinder, findsOneWidget);
+      expect(detailProgressFinder, findsNothing);
       expect(detailPlayFinder, findsOneWidget);
-      expect(
-        tester.getBottomLeft(detailStatusFinder).dy,
-        lessThanOrEqualTo(tester.getTopLeft(detailProgressFinder).dy),
-      );
-      expect(
-        tester.getTopLeft(detailPlayFinder).dx,
-        greaterThanOrEqualTo(tester.getTopRight(detailProgressFinder).dx),
-      );
       expect(
         tester.getTopLeft(detailPlayFinder).dx,
         greaterThanOrEqualTo(tester.getTopRight(detailStatusFinder).dx),
@@ -786,6 +805,7 @@ void main() {
           chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
           engine: engine,
           autoScanOnInit: false,
+          initialTab: 1,
         ),
       );
       await tester.pumpAndSettle();
@@ -870,6 +890,7 @@ void main() {
           chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
           engine: engine,
           autoScanOnInit: false,
+          initialTab: 1,
         ),
       );
       await tester.pumpAndSettle();
@@ -963,6 +984,7 @@ void main() {
           chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
           engine: engine,
           autoScanOnInit: false,
+          initialTab: 1,
         ),
       );
       await tester.pumpAndSettle();
@@ -1127,18 +1149,343 @@ void main() {
       expect(find.text('2/4 completed'), findsOneWidget);
       expect((await storage.loadAudiobooks()).first.completedChapters, [0, 1]);
 
-      // In this series tab lists all 3 series titles numerically with Not in Audiobooks badge for Book 2.
+      // In this series tab mirrors Chapter's SeriesScreen: header, progress card, then Reading order.
       await tester.tap(find.byKey(const Key('book-detail-tab-series')));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('series-progress')),
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('series-progress')), findsOneWidget);
+      expect(find.text('Your progress'), findsOneWidget);
+      expect(find.text('0 of 3 finished'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Crown of Midnight'),
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Reading order'), findsOneWidget);
       expect(find.text('Crown of Midnight'), findsOneWidget);
       expect(find.text('Not in Audiobooks'), findsOneWidget);
-      expect(find.text('Heir of Fire'), findsOneWidget);
 
-      await tester.drag(find.byType(ListView).last, const Offset(0, -180));
+      await tester.scrollUntilVisible(
+        find.text('Heir of Fire'),
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.pumpAndSettle();
+      expect(find.text('Heir of Fire'), findsOneWidget);
       await tester.tap(find.text('Heir of Fire'));
       await tester.pumpAndSettle();
-      expect(find.text('0% completed · 30m left'), findsOneWidget);
+      expect(find.text('Not started · 30m'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'MainShell navigates across Home, Library capsule tabs, Search, and Settings',
+    (WidgetTester tester) async {
+      final storage = InMemoryStorageService(
+        books: [
+          Audiobook(
+            id: 'h1',
+            filePath: '/Audiobooks/carl1.m4b',
+            fileName: 'carl1.m4b',
+            title: 'Dungeon Crawler Carl',
+            author: 'Matt Dinniman',
+            duration: const Duration(hours: 13),
+            position: const Duration(hours: 2),
+            lastPlayedAt: DateTime(2026, 12, 16),
+            fileSizeBytes: 5000,
+          ),
+          Audiobook(
+            id: 'h2',
+            filePath: '/Audiobooks/dune.m4b',
+            fileName: 'dune.m4b',
+            title: 'Dune',
+            author: 'Frank Herbert',
+            duration: const Duration(hours: 20),
+            fileSizeBytes: 5000,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        PrologueApp(
+          storage: storage,
+          scanner: LibraryScannerService(
+            isAndroidOverride: () => false,
+            defaultFolderResolver: () async => '/Audiobooks',
+          ),
+          chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
+          engine: FakeAudioPlayerEngine(),
+          autoScanOnInit: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts on Home with Continue listening hero card and shelf summary.
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.text('Continue listening'), findsOneWidget);
+      final listenBtn = find.widgetWithText(FilledButton, 'Listen');
+      final detailsBtn = find.widgetWithText(OutlinedButton, 'Details');
+      expect(listenBtn, findsOneWidget);
+      expect(detailsBtn, findsOneWidget);
+      final listenRect = tester.getRect(listenBtn);
+      final detailsRect = tester.getRect(detailsBtn);
+      expect(listenRect.center.dy, closeTo(detailsRect.center.dy, 1.0));
+      expect(listenRect.right, lessThanOrEqualTo(detailsRect.left));
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, -350),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Your audio shelf'), findsOneWidget);
+      expect(find.text('In library'), findsOneWidget);
+
+      // Switch to Library tab via bottom navigation.
+      await tester.tap(find.text('Library').last);
+      await tester.pumpAndSettle();
+      expect(find.text('All (2)'), findsOneWidget);
+      expect(find.text('Listening (1)'), findsOneWidget);
+      expect(find.text('Unstarted (1)'), findsOneWidget);
+      expect(find.text('Completed (0)'), findsOneWidget);
+
+      // Open Search from app bar icon (no bottom Search tab).
+      expect(
+        find.descendant(
+          of: find.byType(ChapterNavBar),
+          matching: find.text('Search'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchScreen), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Dinniman');
+      await tester.pumpAndSettle();
+      expect(find.text('Dungeon Crawler Carl'), findsWidgets);
+      expect(find.text('Dune'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'In this series folds split audiobooks and books published in parts into one entry',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const series = 'Test Saga';
+      final engine = FakeAudioPlayerEngine();
+      final storage = InMemoryStorageService(
+        books: [
+          // One book in two files: only Part 1 is matched to Chapter.
+          Audiobook(
+            id: 'b13p1',
+            filePath: '/Audiobooks/b13-1.m4b',
+            fileName: 'b13-1.m4b',
+            title: 'Binding 13 Part 1',
+            author: 'Chloe Walsh',
+            duration: const Duration(hours: 10),
+            position: const Duration(hours: 6),
+            completedChapters: const [0],
+            lastPlayedAt: DateTime(2026, 12, 17),
+            fileSizeBytes: 3000,
+            chapters: const [
+              AudiobookChapter(start: Duration.zero, title: 'Johnny 1'),
+              AudiobookChapter(start: Duration(hours: 5), title: 'Shannon 2'),
+            ],
+            chapterMatch: const ChapterBookDetails(
+              workId: 'b13',
+              title: 'Binding 13',
+              authors: ['Chloe Walsh'],
+              seriesName: series,
+              seriesPosition: 1,
+            ),
+          ),
+          Audiobook(
+            id: 'b13p2',
+            filePath: '/Audiobooks/b13-2.m4b',
+            fileName: 'b13-2.m4b',
+            title: 'Binding 13 Part 2',
+            author: 'Chloe Walsh',
+            album: series,
+            duration: const Duration(hours: 8),
+            fileSizeBytes: 3000,
+            chapters: const [
+              AudiobookChapter(start: Duration.zero, title: 'Johnny 30'),
+              AudiobookChapter(start: Duration(hours: 4), title: 'Shannon 31'),
+            ],
+          ),
+          // One audiobook of a book Chapter also lists as two parts.
+          Audiobook(
+            id: 'sos',
+            filePath: '/Audiobooks/sos.m4b',
+            fileName: 'sos.m4b',
+            title: 'A Storm of Swords',
+            author: 'George R. R. Martin',
+            duration: const Duration(hours: 47),
+            fileSizeBytes: 3000,
+            chapterMatch: const ChapterBookDetails(
+              workId: 'sos',
+              title: 'A Storm of Swords',
+              authors: ['George R. R. Martin'],
+              seriesName: series,
+              seriesPosition: 3,
+            ),
+          ),
+        ],
+        chapterBooks: const [
+          ChapterBookDetails(
+            workId: 'sos-1',
+            title: 'Steel and Snow',
+            authors: ['George R. R. Martin'],
+            seriesName: series,
+            seriesPosition: 3,
+            partOfId: 'sos',
+            partNumber: 1,
+            partOfTitle: 'A Storm of Swords',
+          ),
+          ChapterBookDetails(
+            workId: 'sos-2',
+            title: 'Blood and Gold',
+            authors: ['George R. R. Martin'],
+            seriesName: series,
+            seriesPosition: 3,
+            partOfId: 'sos',
+            partNumber: 2,
+            partOfTitle: 'A Storm of Swords',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        PrologueApp(
+          storage: storage,
+          scanner: LibraryScannerService(
+            isAndroidOverride: () => false,
+            defaultFolderResolver: () async => '/Audiobooks',
+          ),
+          chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
+          engine: engine,
+          autoScanOnInit: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The mini player fills by the whole book: half of the 10h Part One
+      // out of 18h in all.
+      final fill = tester.widget<FractionallySizedBox>(
+        find.byKey(const Key('bottom-player-progress-fill')),
+      );
+      expect(fill.widthFactor, closeTo(5 / 18, 1e-6));
+      expect(
+        find.descendant(
+          of: find.byType(MiniPlayerBar),
+          matching: find.textContaining('13h left'),
+        ),
+        findsOneWidget,
+      );
+
+      unawaited(
+        BookDetailScreen.open(
+          tester.element(find.byType(MainShell)),
+          bookId: 'b13p1',
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Started: the bar and percentage show, for the whole book.
+      final headerBar = find.descendant(
+        of: find.byType(BookDetailScreen),
+        matching: find.byType(LinearProgressIndicator),
+      );
+      expect(headerBar, findsOneWidget);
+      expect(
+        tester.widget<LinearProgressIndicator>(headerBar).value,
+        closeTo(5 / 18, 1e-6),
+      );
+      expect(find.text('28% completed · 13h left'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('book-detail-tab-series')));
+      await tester.pumpAndSettle();
+      final list = find.byType(Scrollable).last;
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('series-progress')),
+        220,
+        scrollable: list,
+      );
+      expect(find.text('0 of 2 finished'), findsOneWidget);
+      expect(find.text('Continue with A Storm of Swords'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('2 audiobook parts'),
+        220,
+        scrollable: list,
+      );
+      expect(find.text('2 books'), findsWidgets);
+      expect(find.text('Binding 13 Part 2'), findsNothing);
+      expect(find.text('This audiobook'), findsOneWidget);
+      expect(find.text('28% listened'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Published in 2 parts'),
+        220,
+        scrollable: list,
+      );
+      expect(find.text('Book 3'), findsOneWidget);
+      expect(find.text('Steel and Snow'), findsNothing);
+      expect(find.text('Blood and Gold'), findsNothing);
+
+      // About says which part this file is.
+      await tester.tap(find.byKey(const Key('book-detail-tab-about')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.textContaining('Part 1 of 2'),
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.textContaining('Part 1 of 2'), findsOneWidget);
+
+      // Chapters lists both parts with their chapters; a Part 2 chapter
+      // plays the Part 2 file.
+      await tester.tap(find.byKey(const Key('book-detail-tab-chapters')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 audiobook parts'), findsOneWidget);
+      expect(find.byKey(const ValueKey('book-detail-part-1')), findsOneWidget);
+      expect(find.text('Johnny 1'), findsOneWidget);
+      // Only this file's part is open at first; tapping a part's heading
+      // shows or hides its chapters.
+      expect(find.text('Johnny 30'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('book-detail-part-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Johnny 1'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('book-detail-part-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('Johnny 30'), findsOneWidget);
+      final part2Chapter = find.byKey(
+        const ValueKey('book-detail-chapter-b13p2-1'),
+      );
+      await tester.scrollUntilVisible(
+        part2Chapter,
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.byKey(const ValueKey('book-detail-part-2')), findsOneWidget);
+      expect(find.text('Shannon 31'), findsOneWidget);
+      await tester.tap(part2Chapter);
+      await tester.pumpAndSettle();
+      final player = Provider.of<PlayerController>(
+        tester.element(find.byType(BookDetailScreen)),
+        listen: false,
+      );
+      expect(player.currentBookId, 'b13p2');
+      expect(engine.currentPosition, const Duration(hours: 4));
     },
   );
 }

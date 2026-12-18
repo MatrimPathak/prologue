@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -12,24 +14,49 @@ import '../theme/chapter_tokens.dart';
 import '../theme/chapter_typography.dart';
 import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
-import '../widgets/mini_player_bar.dart';
+import '../widgets/chapter_components.dart';
 import '../widgets/status_menu_button.dart';
 import 'book_detail_screen.dart';
 import 'settings_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({super.key, this.onOpenSearch, this.onOpenSettings});
+
+  final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
-  final _searchController = TextEditingController();
+class _LibraryScreenState extends State<LibraryScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialFilter = context.read<LibraryController>().filter;
+    _tabController = TabController(
+      length: LibraryFilter.values.length,
+      vsync: this,
+      initialIndex: LibraryFilter.values.indexOf(initialFilter),
+    )..addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabController.indexIsChanging) return;
+    final filter = LibraryFilter.values[_tabController.index];
+    final library = context.read<LibraryController>();
+    if (library.filter != filter) {
+      library.setFilter(filter);
+    }
+  }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
     super.dispose();
   }
 
@@ -37,17 +64,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     final library = context.watch<LibraryController>();
     final player = context.watch<PlayerController>();
-    final books = library.visibleBooks;
-    final resumeBook = library.mostRecentInProgress;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          'Prologue',
-          style: Theme.of(context).textTheme.headlineLarge
-              ?.copyWith(fontFamily: ChapterTypography.serif),
-        ),
+        title: const Text('Library'),
         actions: [
+          if (widget.onOpenSearch != null)
+            IconButton(
+              tooltip: 'Search',
+              onPressed: widget.onOpenSearch,
+              icon: const Icon(Icons.search_rounded),
+            ),
           PopupMenuButton<LibrarySortOrder>(
             tooltip: 'Sort (${_sortLabel(library.sortOrder)})',
             initialValue: library.sortOrder,
@@ -104,167 +131,49 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   )
                 : const Icon(Icons.refresh_rounded),
           ),
-          IconButton(
-            tooltip: 'Settings',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-              );
-            },
-            icon: const Icon(Icons.settings_outlined),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Search title, author, series, or file...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: library.searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () {
-                          _searchController.clear();
-                          library.setSearchQuery('');
-                        },
-                      )
-                    : null,
-                filled: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-                isDense: true,
-              ),
-              onChanged: library.setSearchQuery,
+          if (widget.onOpenSettings == null && widget.onOpenSearch == null)
+            IconButton(
+              tooltip: 'Settings',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.settings_outlined),
             ),
-          ),
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                ...LibraryFilter.values.map((f) {
-                  final label = switch (f) {
-                    LibraryFilter.all => 'All (${library.allBooks.length})',
-                    LibraryFilter.listening => 'Listening',
-                    LibraryFilter.unstarted => 'Unstarted',
-                    LibraryFilter.completed => 'Completed',
-                  };
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: FilterChip(
-                      label: Text(label),
-                      selected: library.filter == f,
-                      onSelected: (_) => library.setFilter(f),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          Expanded(child: _buildBody(context, library, player, books)),
         ],
-      ),
-      bottomNavigationBar: MiniPlayerBar(resumeBook: resumeBook),
-    );
-  }
-
-  Widget _buildBody(
-    BuildContext context,
-    LibraryController library,
-    PlayerController player,
-    List<Audiobook> books,
-  ) {
-    if (!library.initialized) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (library.allBooks.isEmpty) {
-      return _EmptyLibraryView(library: library);
-    }
-
-    if (books.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.search_off_rounded, size: 48),
-              const SizedBox(height: 12),
-              const Text('No audiobooks match your search or filter.'),
-              const SizedBox(height: 10),
-              TextButton(
-                onPressed: () {
-                  _searchController.clear();
-                  library.setSearchQuery('');
-                  library.setFilter(LibraryFilter.all);
-                },
-                child: const Text('Clear filters'),
-              ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(44),
+          child: TabBar(
+            controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            padding: const EdgeInsets.fromLTRB(
+              ChapterSpacing.gutter,
+              0,
+              ChapterSpacing.gutter,
+              ChapterSpacing.sm,
+            ),
+            tabs: [
+              for (final f in LibraryFilter.values)
+                Tab(text: _tabLabel(f, library.countForFilter(f))),
             ],
           ),
         ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: () => library.scanLibrary(requestPermission: true),
-      child: CustomScrollView(
-        slivers: [
-          if (library.settings.gridView)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              sliver: SliverGrid(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _BookGridCard(
-                    book: books[index],
-                    isActive: player.currentBookId == books[index].id,
-                    isPlaying:
-                        player.currentBookId == books[index].id &&
-                        player.isPlaying,
-                    onTap: () => _openBookDetails(context, books[index]),
-                    onPlay: () => _togglePlayFromCard(player, books[index]),
-                    onMarkFinished: () => player.markBookFinished(books[index]),
-                    onMarkNotStarted: () =>
-                        player.markBookNotStarted(books[index]),
-                  ),
-                  childCount: books.length,
-                ),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.72,
-                ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              sliver: SliverList.separated(
-                itemCount: books.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final book = books[index];
-                  return _BookListTile(
-                    book: book,
-                    isActive: player.currentBookId == book.id,
-                    isPlaying:
-                        player.currentBookId == book.id && player.isPlaying,
-                    onTap: () => _openBookDetails(context, book),
-                    onPlay: () => _togglePlayFromCard(player, book),
-                    onMarkFinished: () => player.markBookFinished(book),
-                    onMarkNotStarted: () => player.markBookNotStarted(book),
-                  );
-                },
-              ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          for (final f in LibraryFilter.values)
+            _ShelfTabBody(
+              filter: f,
+              library: library,
+              player: player,
+              onOpenDetails: (book) => _openBookDetails(context, book),
+              onTogglePlay: (book) => _togglePlayFromCard(player, book),
+              onOpenSettings: widget.onOpenSettings,
             ),
         ],
       ),
@@ -285,6 +194,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  String _tabLabel(LibraryFilter f, int count) => switch (f) {
+    LibraryFilter.all => 'All ($count)',
+    LibraryFilter.listening => 'Listening ($count)',
+    LibraryFilter.unstarted => 'Unstarted ($count)',
+    LibraryFilter.completed => 'Completed ($count)',
+  };
+
   String _sortLabel(LibrarySortOrder order) => switch (order) {
     LibrarySortOrder.recent => 'Recently Played',
     LibrarySortOrder.series => 'Series Order',
@@ -293,6 +209,130 @@ class _LibraryScreenState extends State<LibraryScreen> {
     LibrarySortOrder.progress => 'Progress',
     LibrarySortOrder.duration => 'Length',
   };
+}
+
+class _ShelfTabBody extends StatelessWidget {
+  const _ShelfTabBody({
+    required this.filter,
+    required this.library,
+    required this.player,
+    required this.onOpenDetails,
+    required this.onTogglePlay,
+    this.onOpenSettings,
+  });
+
+  final LibraryFilter filter;
+  final LibraryController library;
+  final PlayerController player;
+  final ValueChanged<Audiobook> onOpenDetails;
+  final ValueChanged<Audiobook> onTogglePlay;
+  final VoidCallback? onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!library.initialized) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (library.allBooks.isEmpty) {
+      return _EmptyLibraryView(
+        library: library,
+        onOpenSettings: onOpenSettings,
+      );
+    }
+
+    final books = library.booksForFilter(filter);
+    if (books.isEmpty) {
+      final (title, body) = switch (filter) {
+        LibraryFilter.listening => (
+          'Nothing in progress',
+          'Start listening to an audiobook and it will appear right here.',
+        ),
+        LibraryFilter.unstarted => (
+          'No unstarted books',
+          'Every audiobook on this shelf has already been started or finished.',
+        ),
+        LibraryFilter.completed => (
+          'No finished books yet',
+          'Books you finish listening to will be collected on this shelf.',
+        ),
+        LibraryFilter.all => (
+          'Your shelf is empty',
+          'Scan your Audiobooks folder to populate your listening library.',
+        ),
+      };
+      return ChapterEmptyState(
+        icon: Icons.headphones_rounded,
+        title: title,
+        body: body,
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => library.scanLibrary(requestPermission: true),
+      child: CustomScrollView(
+        slivers: [
+          if (library.settings.gridView)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                ChapterSpacing.gutter,
+                ChapterSpacing.md,
+                ChapterSpacing.gutter,
+                ChapterSpacing.xxxl,
+              ),
+              sliver: SliverGrid(
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final book = books[index];
+                  return _BookGridCard(
+                    book: book,
+                    isActive: player.currentBookId == book.id,
+                    isPlaying:
+                        player.currentBookId == book.id && player.isPlaying,
+                    onTap: () => onOpenDetails(book),
+                    onPlay: () => onTogglePlay(book),
+                    onMarkFinished: () => player.markBookFinished(book),
+                    onMarkNotStarted: () => player.markBookNotStarted(book),
+                  );
+                }, childCount: books.length),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: ChapterSpacing.md,
+                  crossAxisSpacing: ChapterSpacing.md,
+                  childAspectRatio: 0.72,
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                ChapterSpacing.gutter,
+                ChapterSpacing.md,
+                ChapterSpacing.gutter,
+                ChapterSpacing.xxxl,
+              ),
+              sliver: SliverList.separated(
+                itemCount: books.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: ChapterSpacing.md),
+                itemBuilder: (context, index) {
+                  final book = books[index];
+                  return _BookListTile(
+                    book: book,
+                    isActive: player.currentBookId == book.id,
+                    isPlaying:
+                        player.currentBookId == book.id && player.isPlaying,
+                    onTap: () => onOpenDetails(book),
+                    onPlay: () => onTogglePlay(book),
+                    onMarkFinished: () => player.markBookFinished(book),
+                    onMarkNotStarted: () => player.markBookNotStarted(book),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _BookListTile extends StatelessWidget {
@@ -318,21 +358,18 @@ class _BookListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.chapterColors;
-    final duration = book.effectiveDuration;
+    final whole = context.read<LibraryController>().progressOf(book);
+    final duration = whole.total ?? book.effectiveDuration;
 
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(ChapterRadius.lg),
-        side: BorderSide(
-          color: isActive ? colors.accent : colors.line.withValues(alpha: 0.5),
-          width: isActive ? 1.5 : 1,
-        ),
-      ),
+    return ChapterCard(
+      padding: EdgeInsets.zero,
+      borderColor: isActive ? colors.accent : null,
+      borderWidth: isActive ? 1.5 : 1,
       child: InkWell(
         borderRadius: BorderRadius.circular(ChapterRadius.lg),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(ChapterSpacing.md),
           child: IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -348,7 +385,7 @@ class _BookListTile extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: ChapterSpacing.md),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,9 +395,8 @@ class _BookListTile extends StatelessWidget {
                         book.displayTitle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(
+                        style: theme.textTheme.titleMedium?.copyWith(
                           fontFamily: ChapterTypography.serif,
-                          fontSize: 17,
                           height: 1.2,
                         ),
                       ),
@@ -380,18 +416,18 @@ class _BookListTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
+                            color: colors.accent,
                             letterSpacing: 0.2,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: ChapterSpacing.sm),
                       if (duration != null)
                         Text(
-                          book.isCompleted
+                          whole.isCompleted
                               ? 'Finished • ${formatHumanDuration(duration)}'
-                              : book.position > Duration.zero
-                              ? '${formatHumanDuration(book.remaining!)} left'
+                              : whole.hasStarted && whole.remaining != null
+                              ? '${formatHumanDuration(whole.remaining!)} left'
                               : formatHumanDuration(duration),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: colors.inkMuted,
@@ -405,22 +441,14 @@ class _BookListTile extends StatelessWidget {
                             color: colors.inkMuted,
                           ),
                         ),
-                      if (book.progress > 0) ...[
+                      if (whole.fraction > 0) ...[
                         const SizedBox(height: 6),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            ChapterRadius.pill,
-                          ),
-                          child: LinearProgressIndicator(
-                            value: book.progress,
-                            minHeight: 4,
-                          ),
-                        ),
+                        ChapterProgressBar(fraction: whole.fraction, height: 3),
                       ],
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: ChapterSpacing.sm),
                 Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -434,7 +462,7 @@ class _BookListTile extends StatelessWidget {
                       onMarkFinished: onMarkFinished,
                       onMarkNotStarted: onMarkNotStarted,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: ChapterSpacing.sm),
                     _CardPlayButton(
                       book: book,
                       isActive: isActive,
@@ -475,15 +503,13 @@ class _BookGridCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.chapterColors;
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: isActive
-            ? BorderSide(color: colors.accent, width: 1.5)
-            : BorderSide.none,
-      ),
+    final whole = context.read<LibraryController>().progressOf(book);
+    return ChapterCard(
+      padding: EdgeInsets.zero,
+      borderColor: isActive ? colors.accent : null,
+      borderWidth: isActive ? 1.5 : 1,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(ChapterRadius.lg),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(10),
@@ -521,7 +547,7 @@ class _BookGridCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: ChapterSpacing.sm),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -546,7 +572,7 @@ class _BookGridCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                            color: colors.inkMuted,
                           ),
                         ),
                         if (book.displaySeries != null) ...[
@@ -556,7 +582,7 @@ class _BookGridCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.primary,
+                              color: colors.accent,
                             ),
                           ),
                         ],
@@ -572,15 +598,9 @@ class _BookGridCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (book.progress > 0) ...[
+              if (whole.fraction > 0) ...[
                 const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    value: book.progress,
-                    minHeight: 4,
-                  ),
-                ),
+                ChapterProgressBar(fraction: whole.fraction, height: 3),
               ],
             ],
           ),
@@ -618,6 +638,9 @@ class _CardPlayButton extends StatelessWidget {
         style: IconButton.styleFrom(
           backgroundColor: isActive ? colors.accent : colors.surfaceRaised,
           foregroundColor: isActive ? colors.paper : colors.ink,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ChapterRadius.md),
+          ),
           side: BorderSide(
             color: isActive
                 ? colors.accent
@@ -633,13 +656,13 @@ class _CardPlayButton extends StatelessWidget {
 }
 
 class _EmptyLibraryView extends StatelessWidget {
-  const _EmptyLibraryView({required this.library});
+  const _EmptyLibraryView({required this.library, this.onOpenSettings});
 
   final LibraryController library;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final status = library.lastScanStatus;
     final folder = library.settings.audiobooksFolderPath ?? '/Audiobooks';
 
@@ -649,83 +672,54 @@ class _EmptyLibraryView extends StatelessWidget {
       _ => 'No audiobooks found yet',
     };
 
-    final subtitle = switch (status) {
+    final body = switch (status) {
       FolderScanStatus.permissionDenied =>
-        'Allow audio & storage access so the app can scan "$folder" and read your track metadata.',
+        'Allow audio & storage access so Prologue can scan "$folder" and read your track metadata.',
       FolderScanStatus.folderNotFound =>
-        'Could not find "$folder". Create an "audiobooks" folder on your phone storage or pick an existing folder below.',
+        'Could not find "$folder". Create an "Audiobooks" folder on your phone storage or pick a folder below.',
       _ =>
-        'Add audio tracks (.mp3, .m4b, .m4a, .flac, .ogg) into "$folder". Every track becomes its own audiobook with metadata.',
+        'Add audio tracks (.mp3, .m4b, .opus, .m4a, .flac, .ogg) into "$folder" to populate your shelf.',
     };
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              status == FolderScanStatus.permissionDenied
-                  ? Icons.lock_open_rounded
-                  : Icons.library_music_outlined,
-              size: 64,
-              color: theme.colorScheme.primary,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 22),
-            FilledButton.icon(
-              onPressed: library.isScanning
-                  ? null
-                  : () => library.scanLibrary(requestPermission: true),
-              icon: const Icon(Icons.folder_open_rounded),
-              label: const Text('Scan Audiobooks Folder'),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final pickedUri = await FilePicker.pickDirectory(
-                  dialogTitle: 'Choose audiobooks folder',
-                );
-                final picked = LibraryScannerService.pathFromPickedUri(
-                  pickedUri,
-                );
-                if (picked != null && picked.isNotEmpty) {
-                  await library.setAudiobooksFolder(picked);
-                }
-              },
-              icon: const Icon(Icons.create_new_folder_outlined),
-              label: const Text('Choose Different Folder'),
-            ),
-            const SizedBox(height: 10),
-            TextButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.cloud_sync_outlined),
-              label: const Text('Connect Chapter App (Firestore)'),
-            ),
-          ],
+    return ChapterEmptyState(
+      icon: status == FolderScanStatus.permissionDenied
+          ? Icons.lock_open_rounded
+          : Icons.headphones_rounded,
+      title: title,
+      body: body,
+      actionLabel: library.isScanning ? 'Scanning…' : 'Scan Audiobooks Folder',
+      onAction: library.isScanning
+          ? null
+          : () => library.scanLibrary(requestPermission: true),
+      extraActions: [
+        OutlinedButton.icon(
+          onPressed: () async {
+            final pickedUri = await FilePicker.pickDirectory(
+              dialogTitle: 'Choose audiobooks folder',
+            );
+            final picked = LibraryScannerService.pathFromPickedUri(pickedUri);
+            if (picked != null && picked.isNotEmpty) {
+              await library.setAudiobooksFolder(picked);
+            }
+          },
+          icon: const Icon(Icons.create_new_folder_outlined),
+          label: const Text('Choose Different Folder'),
         ),
-      ),
+        const SizedBox(height: ChapterSpacing.xs),
+        TextButton.icon(
+          onPressed: () {
+            if (onOpenSettings != null) {
+              onOpenSettings!();
+            } else {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              );
+            }
+          },
+          icon: const Icon(Icons.cloud_sync_outlined),
+          label: const Text('Connect Chapter App (Firestore)'),
+        ),
+      ],
     );
   }
 }

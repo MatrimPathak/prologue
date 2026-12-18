@@ -8,7 +8,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:provider/provider.dart';
 
 import 'models/app_settings.dart';
-import 'screens/library_screen.dart';
+import 'screens/main_shell.dart';
 import 'services/audio_player_service.dart';
 import 'services/chapter_sync_service.dart';
 import 'services/library_scanner_service.dart';
@@ -73,6 +73,7 @@ class PrologueApp extends StatefulWidget {
     required this.chapterSync,
     required this.engine,
     this.autoScanOnInit = true,
+    this.initialTab = 0,
   });
 
   final LocalStorageService storage;
@@ -80,6 +81,7 @@ class PrologueApp extends StatefulWidget {
   final ChapterSyncService chapterSync;
   final AudiobookPlayerEngine engine;
   final bool autoScanOnInit;
+  final int initialTab;
 
   @override
   State<PrologueApp> createState() => _PrologueAppState();
@@ -130,7 +132,7 @@ class _PrologueAppState extends State<PrologueApp> {
           },
           theme: ChapterTheme.light(),
           darkTheme: ChapterTheme.dark(),
-          home: const LibraryScreen(),
+          home: MainShell(initialTab: widget.initialTab),
         ),
       ),
     );

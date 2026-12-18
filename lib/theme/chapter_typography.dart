@@ -58,4 +58,7 @@ abstract final class ChapterTypography {
       labelSmall: sansStyle(10, FontWeight.w700, 14 / 10, muted, 0.5),
     );
   }
+
+  static TextStyle tabularFigures(TextStyle style) =>
+      style.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 }

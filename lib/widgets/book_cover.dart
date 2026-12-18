@@ -213,7 +213,7 @@ class _BookCoverState extends State<BookCover> {
     final palette = colors.coverPlaceholders;
     final bg =
         palette[widget.book.displayTitle.hashCode.abs() % palette.length];
-    final compact = dimensions.width < 72;
+    final compact = dimensions.width < 110 || dimensions.height < 110;
 
     return Container(
       width: dimensions.width,
@@ -251,31 +251,42 @@ class _BookCoverState extends State<BookCover> {
                       ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.book.displayTitle,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: colors.ink,
-                        fontFamily: ChapterTypography.serif,
-                        fontSize: (dimensions.width / 9.5).clamp(13, 24),
-                        height: 1.18,
+                // The title takes the room left, so small covers cut it short
+                // instead of overflowing.
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          widget.book.displayTitle,
+                          maxLines: dimensions.height < 200 ? 3 : 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                color: colors.ink,
+                                fontFamily: ChapterTypography.serif,
+                                fontSize: (dimensions.width / 9.5).clamp(
+                                  13,
+                                  24,
+                                ),
+                                height: 1.18,
+                              ),
+                          textScaler: TextScaler.noScaling,
+                        ),
                       ),
-                      textScaler: TextScaler.noScaling,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.book.displayAuthor,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: colors.inkMuted),
-                      textScaler: TextScaler.noScaling,
-                    ),
-                  ],
+                      const SizedBox(height: 4),
+                      Text(
+                        widget.book.displayAuthor,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.inkMuted),
+                        textScaler: TextScaler.noScaling,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

@@ -26,7 +26,7 @@
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true">
         <activity
-            android:name="com.ryanheise.audioservice.AudioServiceActivity"
+            android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -42,7 +42,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="prologue" android:host="book"/>
+            </intent-filter>
         </activity>
+
+        <provider
+            android:name=".PrologueContentProvider"
+            android:authorities="com.chapterreads.prologue.provider"
+            android:exported="true" />
 
         <service
             android:name="com.ryanheise.audioservice.AudioService"
@@ -71,6 +82,13 @@
     </application>
 
     <queries>
+        <package android:name="com.chapterreads.chapter" />
+        <package android:name="com.chapterreads.chapter.dev" />
+        <package android:name="com.chapterreads.chapter.staging" />
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="chapter"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

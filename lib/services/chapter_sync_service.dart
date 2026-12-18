@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../models/app_settings.dart';
 import '../models/audiobook.dart';
+import 'chapter_progress.dart';
 
 class ChapterSessionInfo {
   const ChapterSessionInfo({required this.uid, this.email, this.displayName});
@@ -25,6 +26,12 @@ abstract class ChapterDataSource {
   Future<ChapterSessionInfo> signInWithGoogle(AppSettings settings);
   Future<void> signOut(AppSettings settings);
   Future<List<ChapterBookDetails>> fetchUserBooks(AppSettings settings);
+
+  /// Writes one listening session to the reader's Chapter data (P39).
+  Future<ListeningWriteResult> writeListeningSession(
+    AppSettings settings,
+    ListeningSession session,
+  );
 }
 
 class FirestoreChapterDataSource implements ChapterDataSource {
@@ -250,9 +257,49 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         .doc(user.uid)
         .collection('userEditions')
         .get();
-    final userEditionsById = <String, Map<String, dynamic>>{
-      for (final doc in editionsSnap.docs) doc.id: doc.data(),
-    };
+    final userEditionsById = <String, Map<String, dynamic>>{};
+    for (final doc in editionsSnap.docs) {
+      userEditionsById[doc.id] = {'_docId': doc.id, ...doc.data()};
+    }
+
+    // Load latest audio progress events to keep resume position in sync.
+    final latestAudioProgressByWork =
+        <String, ({int sec, DateTime recordedAt})>{};
+    try {
+      final eventsSnap = await db
+          .collection('users')
+          .doc(user.uid)
+          .collection('progressEvents')
+          .get();
+      for (final doc in eventsSnap.docs) {
+        final data = doc.data();
+        final workId = data['workId'] as String?;
+        final editionId = data['editionId'] as String?;
+        final pos = data['position'];
+        final recordedAt = DateTime.tryParse(
+          (data['recordedAt'] as String?) ?? '',
+        );
+        if (workId == null || recordedAt == null || pos is! Map) continue;
+        final isAudioPos = pos['type'] == 'audio';
+        final edMap = editionId != null ? userEditionsById[editionId] : null;
+        final isAudioEdition =
+            edMap != null &&
+            ChapterBookRecordBuilder.isAudiobookFormat(edMap['format']);
+        if (!isAudioPos && !isAudioEdition) continue;
+
+        final sec = (pos['seconds'] as num?)?.toInt();
+        if (sec == null) continue;
+        final existing = latestAudioProgressByWork[workId];
+        if (existing == null || recordedAt.isAfter(existing.recordedAt)) {
+          latestAudioProgressByWork[workId] = (
+            sec: sec,
+            recordedAt: recordedAt,
+          );
+        }
+      }
+    } catch (_) {
+      // Non-fatal if progressEvents read fails.
+    }
 
     _lastSyncWarning = null;
 
@@ -322,6 +369,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         libraryData: data,
         chapterWorkData: chapterWork,
         userEditionsById: userEditionsById,
+        latestAudioProgress: latestAudioProgressByWork[workId],
       );
       if (built != null) {
         books.add(built);
@@ -337,6 +385,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         libraryData: null,
         chapterWorkData: entry.value,
         userEditionsById: userEditionsById,
+        latestAudioProgress: latestAudioProgressByWork[entry.key],
       );
       if (built != null) {
         books.add(built);
@@ -344,6 +393,181 @@ class FirestoreChapterDataSource implements ChapterDataSource {
     }
 
     return books;
+  }
+
+  @override
+  Future<ListeningWriteResult> writeListeningSession(
+    AppSettings settings,
+    ListeningSession session,
+  ) async {
+    if (settings.chapterMode == ChapterConnectionMode.disabled) {
+      return ListeningWriteResult.signedOut;
+    }
+    final app = await _ensureApp(settings);
+    final user = FirebaseAuth.instanceFor(app: app).currentUser;
+    if (user == null) return ListeningWriteResult.signedOut;
+    final db = FirebaseFirestore.instanceFor(app: app);
+    return ChapterProgressWriter(db.collection('users').doc(user.uid))
+        .write(session);
+  }
+}
+
+/// Writes a [ListeningSession] into `users/{uid}` the way Chapter's own
+/// `recordProgress` / `completeSession` would (P39): one session, one
+/// progress event, and, for a book not being read, the book set to Reading
+/// with a new read-through. Everything goes in one batch.
+class ChapterProgressWriter {
+  ChapterProgressWriter(this.userDoc, {DateTime Function()? clock})
+    : _now = clock ?? DateTime.now;
+
+  final DocumentReference<Map<String, dynamic>> userDoc;
+  final DateTime Function() _now;
+
+  static const _timeout = Duration(seconds: 20);
+
+  Future<ListeningWriteResult> write(ListeningSession s) async {
+    try {
+      return await _write(s).timeout(_timeout);
+    } catch (e) {
+      // A lost answer to a write that went through: the session is there.
+      try {
+        final existing = await userDoc
+            .collection('sessions')
+            .doc(s.id)
+            .get()
+            .timeout(_timeout);
+        if (existing.exists) return ListeningWriteResult.written;
+      } catch (_) {}
+      debugPrint('[ChapterSync] Listening session not written yet: $e');
+      return ListeningWriteResult.failed;
+    }
+  }
+
+  Future<ListeningWriteResult> _write(ListeningSession s) async {
+    final sessionRef = userDoc.collection('sessions').doc(s.id);
+    if ((await sessionRef.get()).exists) return ListeningWriteResult.written;
+
+    final libraryRef = userDoc.collection('library').doc(s.workId);
+    final librarySnap = await libraryRef.get();
+    final library = librarySnap.data();
+    if (!librarySnap.exists || library == null || library['removed'] == true) {
+      return ListeningWriteResult.notOnShelf;
+    }
+
+    final now = _now();
+    final batch = userDoc.firestore.batch();
+    final serverTime = FieldValue.serverTimestamp();
+    final libraryClock = library['fieldClock'] is Map
+        ? (library['fieldClock'] as Map).values
+        : const <Object?>[];
+
+    // Logging progress implies reading (Chapter's recordProgress): reuse the
+    // open read-through, else start a new one after the last.
+    final status = library['status'] as String?;
+    final activeId = library['activeReadThroughId'] as String?;
+    String? readThroughId;
+    var openActive = false;
+    if (activeId != null) {
+      if (status == 'reading') {
+        readThroughId = activeId;
+        openActive = true;
+      } else {
+        final rt = await userDoc.collection('readThroughs').doc(activeId).get();
+        if (rt.exists && rt.data()?['outcome'] == 'inProgress') {
+          readThroughId = activeId;
+          openActive = true;
+        }
+      }
+    }
+    if (!openActive) {
+      final throughs = await userDoc
+          .collection('readThroughs')
+          .where('workId', isEqualTo: s.workId)
+          .get();
+      var ordinal = 0;
+      for (final d in throughs.docs) {
+        final o = (d.data()['ordinal'] as num?)?.toInt() ?? 0;
+        if (o > ordinal) ordinal = o;
+      }
+      readThroughId = newUuidV7(now: now);
+      batch.set(userDoc.collection('readThroughs').doc(readThroughId), {
+        ...ChapterProgressDocs.newReadThrough(
+          workId: s.workId,
+          ordinal: ordinal + 1,
+          now: now,
+          clock: ChapterHlc.next(now, const []),
+        ),
+        'updatedAt': serverTime,
+      });
+    }
+    if (status != 'reading' || !openActive) {
+      batch.set(libraryRef, {
+        ...ChapterProgressDocs.markReading(
+          now: now,
+          clock: ChapterHlc.next(now, libraryClock),
+          newReadThroughId: openActive ? null : readThroughId,
+        ),
+        'updatedAt': serverTime,
+      }, SetOptions(merge: true));
+    }
+
+    // The audiobook edition: the one known from sync, else the reader's own
+    // audiobook edition of this book, else a new one (`audio_<workId>`), so
+    // print and ebook editions are never touched.
+    var editionId = s.editionId;
+    var editionSaved = false;
+    if (editionId == null) {
+      final eds = await userDoc
+          .collection('userEditions')
+          .where('workId', isEqualTo: s.workId)
+          .get();
+      for (final d in eds.docs) {
+        final data = d.data();
+        if (ChapterBookRecordBuilder.isAudiobookFormat(data['format']) &&
+            data['owned'] != false) {
+          editionId = d.id;
+          editionSaved = true;
+          break;
+        }
+      }
+      editionId ??= 'audio_${s.workId}';
+    }
+    if (!editionSaved) {
+      final edRef = userDoc.collection('userEditions').doc(editionId);
+      if (!(await edRef.get()).exists) {
+        batch.set(edRef, {
+          ...ChapterProgressDocs.audioUserEdition(
+            workId: s.workId,
+            format: s.editionFormat ?? 'audiobook',
+            audioDurationSec: s.totalDurationSec,
+            clock: ChapterHlc.next(now, const []),
+          ),
+          'updatedAt': serverTime,
+        });
+      }
+    }
+
+    batch.set(sessionRef, {
+      ...ChapterProgressDocs.session(
+        s,
+        readThroughId: readThroughId!,
+        editionId: editionId,
+      ),
+      'updatedAt': serverTime,
+    });
+    final event = ChapterProgressDocs.progressEvent(
+      s,
+      readThroughId: readThroughId,
+      editionId: editionId,
+    );
+    if (event != null) {
+      batch.set(userDoc.collection('progressEvents').doc(s.eventId), {
+        ...event,
+        'updatedAt': serverTime,
+      });
+    }
+    await batch.commit();
+    return ListeningWriteResult.written;
   }
 }
 
@@ -463,6 +687,7 @@ class ChapterBookRecordBuilder {
     required Map<String, dynamic>? libraryData,
     required Map<String, dynamic>? chapterWorkData,
     required Map<String, Map<String, dynamic>> userEditionsById,
+    ({int sec, DateTime recordedAt})? latestAudioProgress,
   }) {
     final activeEditionId = _nonEmptyString(libraryData?['activeEditionId']);
 
@@ -606,6 +831,18 @@ class ChapterBookRecordBuilder {
           (chapterWorkData?['pageCount'] as num?)?.toInt() ??
           (libraryData?['pageCount'] as num?)?.toInt(),
       hasAudiobookCover: audioCoverUrl != null,
+      audiobookEditionId: _nonEmptyString(audioUserEdition?['_docId']),
+      partOfId: _nonEmptyString(
+        (chapterWorkData?['partOf'] as Map?)?['bookId'],
+      ),
+      partNumber: ((chapterWorkData?['partOf'] as Map?)?['number'] as num?)
+          ?.toInt(),
+      partOfTitle: _nonEmptyString(
+        (chapterWorkData?['partOf'] as Map?)?['title'],
+      ),
+      activeReadThroughId: _nonEmptyString(libraryData?['activeReadThroughId']),
+      audioProgressSec: latestAudioProgress?.sec,
+      audioProgressRecordedAt: latestAudioProgress?.recordedAt,
     );
   }
 }
@@ -767,4 +1004,9 @@ class ChapterSyncService {
 
   Future<List<ChapterBookDetails>> fetchLibrary(AppSettings settings) =>
       _dataSource.fetchUserBooks(settings);
+
+  Future<ListeningWriteResult> writeListeningSession(
+    AppSettings settings,
+    ListeningSession session,
+  ) => _dataSource.writeListeningSession(settings, session);
 }
