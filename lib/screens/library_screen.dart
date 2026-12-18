@@ -196,7 +196,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   String _tabLabel(LibraryFilter f, int count) => switch (f) {
     LibraryFilter.all => 'All ($count)',
     LibraryFilter.listening => 'Listening ($count)',
-    LibraryFilter.unstarted => 'Unstarted ($count)',
+    LibraryFilter.unstarted => 'Not started yet ($count)',
     LibraryFilter.completed => 'Completed ($count)',
   };
 
@@ -248,7 +248,7 @@ class _ShelfTabBody extends StatelessWidget {
           'Start listening to an audiobook and it will appear right here.',
         ),
         LibraryFilter.unstarted => (
-          'No unstarted books',
+          'No books waiting to be started',
           'Every audiobook on this shelf has already been started or finished.',
         ),
         LibraryFilter.completed => (

@@ -1355,7 +1355,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('All (2)'), findsOneWidget);
       expect(find.text('Listening (1)'), findsOneWidget);
-      expect(find.text('Unstarted (1)'), findsOneWidget);
+      expect(find.text('Not started yet (1)'), findsOneWidget);
       expect(find.text('Completed (0)'), findsOneWidget);
 
       // Open Search from app bar icon (no bottom Search tab).

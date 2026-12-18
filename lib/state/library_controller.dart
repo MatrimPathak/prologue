@@ -821,11 +821,10 @@ class LibraryController extends ChangeNotifier {
         // Pull newer audiobook progress from Chapter when available.
         matched = matched.map((book) {
           final cb = book.chapterMatch;
-          if (cb == null ||
-              cb.audioProgressSec == null ||
-              cb.audioProgressRecordedAt == null ||
-              book.isCompleted) {
-            return book;
+          if (cb == null || book.isCompleted) return book;
+          if (cb.audioProgressSec == null ||
+              cb.audioProgressRecordedAt == null) {
+            return _finishedIfAtEnd(book);
           }
           final remotePos = Duration(seconds: cb.audioProgressSec!);
           final remoteNewer =
@@ -854,12 +853,19 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
-  /// [book] marked finished when its position is at its end, as when
-  /// Chapter's progress is a listen that reached the last minute.
+  /// [book] marked finished when Chapter has it as read, or when its
+  /// position is at its end, as when Chapter's progress is a listen that
+  /// reached the last minute.
   static Audiobook _finishedIfAtEnd(Audiobook book) {
+    if (book.isCompleted) return book;
+    // Read in Chapter and not being listened to here: finished. A listen
+    // in progress here (a re-listen) is left alone.
+    if (book.chapterMatch?.readingStatus?.toLowerCase() == 'read' &&
+        !book.isInProgress) {
+      return book.copyWith(isCompleted: true);
+    }
     final length = book.effectiveDuration;
-    if (book.isCompleted ||
-        length == null ||
+    if (length == null ||
         length <= Duration.zero ||
         book.position < length - const Duration(minutes: 1)) {
       return book;

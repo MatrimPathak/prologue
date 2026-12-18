@@ -281,6 +281,21 @@ void main() {
       expect(library.countForFilter(LibraryFilter.listening), 0);
     });
 
+    test('a book read in Chapter counts as finished', () async {
+      chapter.books = [
+        ChapterBookDetails(
+          workId: 'w_dune',
+          title: 'Dune',
+          authors: const ['Frank Herbert'],
+          driveFileIds: const [_a],
+          readingStatus: 'read',
+        ),
+      ];
+      await library.syncWithChapter();
+      expect(library.findById(driveBookId(_a))!.isCompleted, isTrue);
+      expect(library.countForFilter(LibraryFilter.unstarted), 0);
+    });
+
     test('downloads a Drive book, then removes the download', () async {
       body = List<int>.generate(4096, (i) => i % 256);
       await library.syncWithChapter();
