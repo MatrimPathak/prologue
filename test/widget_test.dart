@@ -1060,6 +1060,20 @@ void main() {
     await tester.tap(find.text('Connect Chapter'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
+
+    // Settings: only the Chapter account, no mode picker or folder section.
+    expect(find.text('CHAPTER ACCOUNT'), findsOneWidget);
+    expect(find.byKey(const Key('settings-chapter-google')), findsOneWidget);
+    for (final gone in ['Off', 'Emulator', 'Cloud', 'LOCAL LIBRARY']) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+    await tester.scrollUntilVisible(
+      find.text('PLAYBACK CONTROLS'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Audiobooks Folder'), findsNothing);
+    expect(find.text('Scan Now'), findsNothing);
   });
 
   testWidgets('A Drive book shows it streams and offers a download', (

@@ -248,8 +248,21 @@ class LibraryController extends ChangeNotifier {
   Future<void> _pushBooksSnapshot() =>
       _bridge.updateBridgeSnapshots(booksJson: Audiobook.encodeList(_books));
 
-  Future<void> init({bool autoScan = true, bool autoSyncChapter = true}) async {
+  Future<void> init({
+    bool autoScan = true,
+    bool autoSyncChapter = true,
+    bool allowChapterEmulator = false,
+  }) async {
     _settings = await _storage.loadSettings();
+    // Settings no longer offers the emulator: a phone left on it moves to
+    // the real Chapter (Cloud).
+    if (_settings.chapterMode == ChapterConnectionMode.devEmulator &&
+        !allowChapterEmulator) {
+      _settings = _settings.copyWith(
+        chapterMode: ChapterConnectionMode.production,
+      );
+      await _storage.saveSettings(_settings);
+    }
     _books = await _storage.loadAudiobooks();
     _chapterBooks = await _storage.loadChapterBooks();
     _listeningOutbox = await _storage.loadListeningOutbox();
@@ -741,6 +754,13 @@ class LibraryController extends ChangeNotifier {
     _isSyncingChapter = true;
     notifyListeners();
     try {
+      // Signing in is always to the real Chapter (Cloud).
+      if (_settings.chapterMode != ChapterConnectionMode.production) {
+        _settings = _settings.copyWith(
+          chapterMode: ChapterConnectionMode.production,
+        );
+        await _storage.saveSettings(_settings);
+      }
       _chapterSession = await _chapterSync.signInWithGoogle(_settings);
       _settings = _settings.copyWith(
         chapterUserId: _chapterSession?.uid,
@@ -812,12 +832,14 @@ class LibraryController extends ChangeNotifier {
               book.lastPlayedAt == null ||
               cb.audioProgressRecordedAt!.isAfter(book.lastPlayedAt!);
           if (remoteNewer && remotePos > book.position) {
-            return book.copyWith(
-              position: remotePos,
-              lastPlayedAt: cb.audioProgressRecordedAt,
+            return _finishedIfAtEnd(
+              book.copyWith(
+                position: remotePos,
+                lastPlayedAt: cb.audioProgressRecordedAt,
+              ),
             );
           }
-          return book;
+          return _finishedIfAtEnd(book);
         }).toList();
         _books = matched;
         await _storage.saveAudiobooks(_books);
@@ -830,6 +852,19 @@ class LibraryController extends ChangeNotifier {
       _isSyncingChapter = false;
       notifyListeners();
     }
+  }
+
+  /// [book] marked finished when its position is at its end, as when
+  /// Chapter's progress is a listen that reached the last minute.
+  static Audiobook _finishedIfAtEnd(Audiobook book) {
+    final length = book.effectiveDuration;
+    if (book.isCompleted ||
+        length == null ||
+        length <= Duration.zero ||
+        book.position < length - const Duration(minutes: 1)) {
+      return book;
+    }
+    return book.copyWith(isCompleted: true);
   }
 
   /// Saves Drive book [bookId] on the phone for offline listening, then

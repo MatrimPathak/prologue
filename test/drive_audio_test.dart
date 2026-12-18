@@ -257,6 +257,30 @@ void main() {
       expect(library.findById(driveBookId(_a)), isNull);
     });
 
+    test('a listen Chapter has at the end counts as finished', () async {
+      ChapterBookDetails withProgress(int sec, int day) => ChapterBookDetails(
+        workId: 'w_dune',
+        title: 'Dune',
+        authors: const ['Frank Herbert'],
+        driveFileIds: const [_a],
+        audioDurationSec: 3600,
+        audioProgressSec: sec,
+        audioProgressRecordedAt: DateTime(2026, 12, day),
+      );
+
+      chapter.books = [withProgress(1800, 1)];
+      await library.syncWithChapter();
+      var book = library.findById(driveBookId(_a))!;
+      expect(book.position, const Duration(minutes: 30));
+      expect(book.isCompleted, isFalse);
+
+      chapter.books = [withProgress(3600, 2)];
+      await library.syncWithChapter();
+      book = library.findById(driveBookId(_a))!;
+      expect(book.isCompleted, isTrue);
+      expect(library.countForFilter(LibraryFilter.listening), 0);
+    });
+
     test('downloads a Drive book, then removes the download', () async {
       body = List<int>.generate(4096, (i) => i % 256);
       await library.syncWithChapter();
