@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../screens/player_screen.dart';
 import '../state/library_controller.dart';
@@ -125,7 +126,7 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
             totalDurationOverride: total,
           )
         : null;
-    final progress = isActive
+    final ownProgress = isActive
         ? (useChapter && chapterDur > Duration.zero
               ? (player.chapterPosition.inMilliseconds /
                         chapterDur.inMilliseconds)
@@ -140,7 +141,25 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
               : 0.0)
         : book.progress.clamp(0.0, 1.0);
 
-    final subtitle = isActive
+    // A book split across files (Binding 13 Part One, Part Two) shows its
+    // progress through the whole book; chapter view still shows the chapter.
+    final library = context.watch<LibraryController>();
+    final showsChapter = useChapter && chapterDur > Duration.zero;
+    final whole = audioPartsOf(book, library.allBooks).length > 1
+        ? progressAcrossParts(
+            book,
+            library.allBooks,
+            liveFraction: showsChapter ? null : ownProgress,
+          )
+        : null;
+    final progress = whole != null && !showsChapter
+        ? whole.fraction
+        : ownProgress;
+    final wholeLeft = whole?.remaining;
+
+    final subtitle = whole != null && wholeLeft != null && !showsChapter
+        ? '${book.displayAuthor} • ${formatHumanDuration(wholeLeft)} left'
+        : isActive
         ? (useChapter && chapter != null
               ? '${chapter.title} • ${formatHumanDuration(chapterDur - player.chapterPosition)} left'
               : (activeFullRemaining != null

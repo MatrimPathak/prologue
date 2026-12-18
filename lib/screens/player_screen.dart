@@ -358,12 +358,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         children: [
                           Text(
                             formatClockDuration(displayPos),
-                            style: theme.textTheme.bodySmall,
+                            style: ChapterTypography.tabularFigures(
+                              theme.textTheme.bodySmall ?? const TextStyle(),
+                            ),
                           ),
                           Text(
                             '-${formatClockDuration(remaining.isNegative ? Duration.zero : remaining)}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.inkMuted,
+                            style: ChapterTypography.tabularFigures(
+                              (theme.textTheme.bodySmall ?? const TextStyle())
+                                  .copyWith(color: colors.inkMuted),
                             ),
                           ),
                         ],
@@ -387,11 +390,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           onTap: () => player.skipBackward(),
                         ),
                         SizedBox(
-                          width: 74,
-                          height: 74,
+                          width: 72,
+                          height: 72,
                           child: FilledButton(
                             style: FilledButton.styleFrom(
-                              shape: const CircleBorder(),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  ChapterRadius.lg,
+                                ),
+                              ),
                               padding: EdgeInsets.zero,
                             ),
                             onPressed: player.togglePlayPause,

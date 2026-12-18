@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:prologue/models/app_settings.dart';
 import 'package:prologue/models/audiobook.dart';
 import 'package:prologue/services/audio_player_service.dart';
+import 'package:prologue/services/chapter_progress.dart';
 import 'package:prologue/services/chapter_sync_service.dart';
 import 'package:prologue/services/library_scanner_service.dart';
+import 'package:prologue/services/prologue_bridge_service.dart';
 import 'package:prologue/services/storage_service.dart';
 import 'package:prologue/state/library_controller.dart';
 import 'package:prologue/state/player_controller.dart';
@@ -48,6 +50,8 @@ class FakeAudioPlayerEngine implements AudiobookPlayerEngine {
   bool lastNotifiedChapterModeActive = false;
   Duration lastNotifiedChapterStart = Duration.zero;
   Duration lastNotifiedChapterEnd = Duration.zero;
+  Future<dynamic> Function(String name, Map<String, dynamic>? extras)?
+  bridgeCommandHandler;
 
   @override
   void configureNotificationCallbacks({
@@ -57,6 +61,16 @@ class FakeAudioPlayerEngine implements AudiobookPlayerEngine {
     Future<void> Function()? onSkipToNext,
     Future<void> Function(Duration target)? onSeekAbsolute,
   }) {}
+
+  @override
+  void configureBridgeCallbacks({
+    Future<void> Function(String mediaId, Map<String, dynamic>? extras)?
+    onPlayFromMediaId,
+    Future<dynamic> Function(String name, Map<String, dynamic>? extras)?
+    onBridgeCommand,
+  }) {
+    bridgeCommandHandler = onBridgeCommand;
+  }
 
   @override
   void updateNotificationState({
@@ -164,6 +178,29 @@ class FakeChapterDataSource implements ChapterDataSource {
 
   @override
   Future<void> signOut(AppSettings settings) async {}
+
+  final List<({String bookId, int activeSec, Duration endPos, bool completed})>
+  recordedSessions = [];
+
+  /// What the next writes answer.
+  ListeningWriteResult nextResult = ListeningWriteResult.written;
+  final List<ListeningSession> written = [];
+
+  @override
+  Future<ListeningWriteResult> writeListeningSession(
+    AppSettings settings,
+    ListeningSession session,
+  ) async {
+    if (nextResult != ListeningWriteResult.written) return nextResult;
+    written.add(session);
+    recordedSessions.add((
+      bookId: session.bookId,
+      activeSec: session.activeDurationSec,
+      endPos: Duration(seconds: session.endPositionSec),
+      completed: session.isCompleted,
+    ));
+    return nextResult;
+  }
 }
 
 void main() {
@@ -206,6 +243,59 @@ void main() {
       expect(loadedSettings.chapterMode, ChapterConnectionMode.devEmulator);
     },
   );
+
+  test('Finishing one part of a split book plays the next part', () async {
+    final tempDir = await Directory.systemTemp.createTemp('ab_parts_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    Audiobook part(String id, String word, int n) {
+      final file = File('${tempDir.path}/b13-$n.m4b')..writeAsBytesSync([1]);
+      return Audiobook(
+        id: id,
+        filePath: file.path,
+        fileName: 'Binding 13- Part $n (Boys of Tommen #1).m4b',
+        fileSizeBytes: 1,
+        title: 'Binding 13: Part $word: Boys of Tommen, Book 1',
+        author: 'Chloe Walsh',
+        duration: const Duration(hours: 10),
+      );
+    }
+
+    final storage = LocalStorageService(baseDirProvider: () async => tempDir);
+    await storage.saveAudiobooks([part('p2', 'Two', 2), part('p1', 'One', 1)]);
+    final library = LibraryController(
+      storage: storage,
+      scanner: LibraryScannerService(
+        isAndroidOverride: () => false,
+        defaultFolderResolver: () async => tempDir.path,
+      ),
+      chapterSync: ChapterSyncService(dataSource: FakeChapterDataSource()),
+    );
+    await library.init(autoScan: false);
+    expect(library.listBooks.length, 1);
+
+    final engine = FakeAudioPlayerEngine();
+    final player = PlayerController(engine: engine, library: library);
+    addTearDown(player.dispose);
+
+    await player.openAndPlay(library.findById('p1')!);
+    // Sleep at end of book waits for the last part.
+    player.setSleepAtEndOfBook(true);
+    engine.emitCompletion();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(library.findById('p1')!.isCompleted, isTrue);
+    expect(player.currentBookId, 'p2');
+    expect(player.isPlaying, isTrue);
+    expect(player.sleepAtEndOfBook, isTrue);
+    expect(library.progressOf(library.findById('p2')!).fraction, 0.5);
+
+    engine.emitCompletion();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(player.currentBookId, 'p2');
+    expect(player.sleepAtEndOfBook, isFalse);
+    expect(library.progressOf(library.findById('p1')!).isCompleted, isTrue);
+  });
 
   test('PlayerController handles playback, skipping, speed, bookmarks, and completion', () async {
     final tempDir = await Directory.systemTemp.createTemp('ab_player_test_');
@@ -628,5 +718,129 @@ void main() {
     expect(player.position, const Duration(minutes: 20));
     expect(player.isPlaying, isFalse);
     expect(library.findById('legacy_1')!.completedChapters, isEmpty);
+  });
+
+  test('PrologueDeepLink parses URIs and bridge commands manage Reading Mode vs direct sync', () async {
+    final link = PrologueDeepLink.tryParse(
+      'prologue://book?workId=w_dcc&positionMs=125000&autoPlay=true',
+    );
+    expect(link, isNotNull);
+    expect(link!.workId, 'w_dcc');
+    expect(link.position, const Duration(milliseconds: 125000));
+    expect(link.autoPlay, isTrue);
+
+    final tempDir = await Directory.systemTemp.createTemp('bridge_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final storage = LocalStorageService(baseDirProvider: () async => tempDir);
+    await storage.saveSettings(
+      const AppSettings(chapterMode: ChapterConnectionMode.production),
+    );
+    final linkedBook = const Audiobook(
+      id: 'dcc1',
+      filePath: '/Audiobooks/dcc1.m4b',
+      fileName: 'dcc1.m4b',
+      fileSizeBytes: 1024,
+      title: 'Dungeon Crawler Carl',
+      duration: Duration(hours: 13),
+      chapterMatch: ChapterBookDetails(
+        workId: 'w_dcc',
+        title: 'Dungeon Crawler Carl',
+      ),
+      chapters: [
+        AudiobookChapter(start: Duration.zero, title: 'Opening Credits'),
+        AudiobookChapter(start: Duration(minutes: 10), title: 'Chapter 1'),
+      ],
+    );
+    await storage.saveAudiobooks([linkedBook]);
+
+    final fakeData = FakeChapterDataSource();
+    final library = LibraryController(
+      storage: storage,
+      scanner: LibraryScannerService(
+        isAndroidOverride: () => false,
+        defaultFolderResolver: () async => '/Audiobooks',
+      ),
+      chapterSync: ChapterSyncService(dataSource: fakeData),
+    );
+    await library.init(autoScan: false);
+
+    final engine = FakeAudioPlayerEngine();
+    final player = PlayerController(engine: engine, library: library);
+    addTearDown(player.dispose);
+
+    // Start via Reading Mode (`fromReadingMode: true`): seeks & plays, and
+    // pause_and_snapshot does NOT duplicate-log a direct session.
+    final snap = await engine.bridgeCommandHandler!('start_book', {
+      'workId': 'w_dcc',
+      'positionMs': const Duration(minutes: 10).inMilliseconds,
+      'autoPlay': true,
+      'fromReadingMode': true,
+    });
+    expect(snap['workId'], 'w_dcc');
+    expect(player.isPlaying, isTrue);
+    expect(player.position, const Duration(minutes: 10));
+
+    final pausedSnap = await engine.bridgeCommandHandler!(
+      'pause_and_snapshot',
+      null,
+    );
+    expect(pausedSnap['isPlaying'], isFalse);
+    expect(fakeData.recordedSessions, isEmpty);
+  });
+
+  test('Playing to the end sends Chapter one finished session', () async {
+    final tempDir = await Directory.systemTemp.createTemp('finish_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final storage = LocalStorageService(baseDirProvider: () async => tempDir);
+    await storage.saveSettings(
+      const AppSettings(chapterMode: ChapterConnectionMode.production),
+    );
+    const book = Audiobook(
+      id: 'dcc1',
+      filePath: '/Audiobooks/dcc1.m4b',
+      fileName: 'dcc1.m4b',
+      fileSizeBytes: 1024,
+      title: 'Dungeon Crawler Carl',
+      duration: Duration(hours: 13),
+      chapterMatch: ChapterBookDetails(
+        workId: 'w_dcc',
+        title: 'Dungeon Crawler Carl',
+      ),
+    );
+    await storage.saveAudiobooks([book]);
+
+    final fakeData = FakeChapterDataSource();
+    final library = LibraryController(
+      storage: storage,
+      scanner: LibraryScannerService(
+        isAndroidOverride: () => false,
+        defaultFolderResolver: () async => '/Audiobooks',
+      ),
+      chapterSync: ChapterSyncService(dataSource: fakeData),
+    );
+    await library.init(autoScan: false);
+
+    final engine = FakeAudioPlayerEngine();
+    var now = DateTime(2026, 12, 18, 20);
+    final player = PlayerController(
+      engine: engine,
+      library: library,
+      clock: () => now,
+    );
+    addTearDown(player.dispose);
+
+    await player.openAndPlay(library.findById('dcc1')!);
+    now = now.add(const Duration(minutes: 15));
+    engine.emitPosition(
+      const Duration(hours: 13) - const Duration(milliseconds: 300),
+    );
+    // The engine stops playing before it reports completion.
+    engine.emitCompletion();
+    for (var i = 0; i < 20 && fakeData.recordedSessions.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+
+    expect(fakeData.recordedSessions, hasLength(1));
+    expect(fakeData.recordedSessions.single.completed, isTrue);
   });
 }

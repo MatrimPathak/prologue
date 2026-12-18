@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/app_settings.dart';
 import '../models/audiobook.dart';
+import 'chapter_progress.dart';
 
 class LocalStorageService {
   LocalStorageService({this._baseDirProvider});
@@ -88,6 +89,34 @@ class LocalStorageService {
     final dir = await _resolveDir();
     final file = File(p.join(dir.path, 'chapter_books.json'));
     await _atomicWrite(file, jsonEncode(books.map((b) => b.toJson()).toList()));
+  }
+
+  /// Listening sessions waiting to be written to Chapter (P39).
+  Future<List<ListeningSession>> loadListeningOutbox() async {
+    try {
+      final dir = await _resolveDir();
+      final file = File(p.join(dir.path, 'chapter_outbox.json'));
+      if (!file.existsSync()) return [];
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return [];
+      return (jsonDecode(raw) as List<dynamic>)
+          .map(
+            (e) =>
+                ListeningSession.fromJson(Map<String, dynamic>.from(e as Map)),
+          )
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveListeningOutbox(List<ListeningSession> sessions) async {
+    final dir = await _resolveDir();
+    final file = File(p.join(dir.path, 'chapter_outbox.json'));
+    await _atomicWrite(
+      file,
+      jsonEncode(sessions.map((s) => s.toJson()).toList()),
+    );
   }
 
   Future<void> _atomicWrite(File target, String content) {

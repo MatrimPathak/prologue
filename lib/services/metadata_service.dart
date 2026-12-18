@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:crypto/crypto.dart';
@@ -7,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/audiobook.dart';
+import 'chapter_extractor.dart';
 
 abstract class MetadataExtractor {
   Future<Audiobook> extractFromFile(File file);
@@ -24,7 +26,10 @@ class AudiobookMetadataService implements MetadataExtractor {
     '.aac',
     '.flac',
     '.ogg',
+    '.oga',
     '.opus',
+    '.mka',
+    '.webm',
     '.wav',
   };
 
@@ -87,12 +92,56 @@ class AudiobookMetadataService implements MetadataExtractor {
     }
 
     if (meta == null) {
+      final oggFallback = await ChapterExtractor.extractOggFallbackMetadata(
+        file,
+        fetchImage: true,
+      );
+      if (oggFallback != null) {
+        final coverPath =
+            (oggFallback.coverBytes != null &&
+                oggFallback.coverBytes!.isNotEmpty)
+            ? await _saveCoverBytes(
+                id,
+                oggFallback.coverBytes!,
+                oggFallback.coverMimeType ?? 'image/jpeg',
+              )
+            : null;
+        return Audiobook(
+          id: id,
+          filePath: file.path,
+          fileName: fileName,
+          fileSizeBytes: fileSizeBytes,
+          title: oggFallback.title ?? fallbackTitle,
+          author: oggFallback.albumArtist ?? oggFallback.artist,
+          narrator:
+              oggFallback.artist != null &&
+                  oggFallback.albumArtist != null &&
+                  oggFallback.artist!.toLowerCase() !=
+                      oggFallback.albumArtist!.toLowerCase()
+              ? oggFallback.artist
+              : null,
+          album: oggFallback.album,
+          genre: oggFallback.genre,
+          year: oggFallback.year,
+          description: oggFallback.description,
+          language: oggFallback.language,
+          duration: oggFallback.duration,
+          bitrate: oggFallback.bitrate,
+          sampleRate: oggFallback.sampleRate,
+          coverPath: coverPath,
+          chapters: oggFallback.chapters,
+          hasEmbeddedTitle: oggFallback.title != null,
+        );
+      }
+
+      final fallbackChapters = await ChapterExtractor.extractChapters(file);
       return Audiobook(
         id: id,
         filePath: file.path,
         fileName: fileName,
         fileSizeBytes: fileSizeBytes,
         title: fallbackTitle,
+        chapters: fallbackChapters,
         hasEmbeddedTitle: false,
       );
     }
@@ -134,7 +183,7 @@ class AudiobookMetadataService implements MetadataExtractor {
         ? meta.duration
         : null;
 
-    final chapters =
+    final metaChapters =
         meta.chapters
             .map(
               (c) => AudiobookChapter(
@@ -144,6 +193,14 @@ class AudiobookMetadataService implements MetadataExtractor {
             )
             .toList()
           ..sort((a, b) => a.start.compareTo(b.start));
+
+    final containerChapters = await ChapterExtractor.extractChapters(file);
+    final chapters =
+        containerChapters.isNotEmpty &&
+            (metaChapters.isEmpty ||
+                containerChapters.length > metaChapters.length)
+        ? containerChapters
+        : metaChapters;
 
     final coverPath = await _saveCoverPicture(id, meta.pictures);
 
@@ -181,8 +238,17 @@ class AudiobookMetadataService implements MetadataExtractor {
       orElse: () => pictures.first,
     );
     if (chosen.bytes.isEmpty) return null;
+    return _saveCoverBytes(bookId, chosen.bytes, chosen.mimetype);
+  }
 
-    final ext = switch (chosen.mimetype.toLowerCase()) {
+  Future<String?> _saveCoverBytes(
+    String bookId,
+    Uint8List bytes,
+    String mimetype,
+  ) async {
+    if (bytes.isEmpty) return null;
+
+    final ext = switch (mimetype.toLowerCase()) {
       'image/png' => '.png',
       'image/webp' => '.webp',
       _ => '.jpg',
@@ -191,7 +257,7 @@ class AudiobookMetadataService implements MetadataExtractor {
     try {
       final dir = await _resolveCoverDir();
       final outFile = File(p.join(dir.path, '$bookId$ext'));
-      await outFile.writeAsBytes(chosen.bytes, flush: true);
+      await outFile.writeAsBytes(bytes, flush: true);
       return outFile.path;
     } catch (_) {
       return null;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
@@ -11,6 +12,7 @@ import '../theme/cover_palette.dart';
 import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/book_info_sheet.dart';
+import '../widgets/chapter_components.dart';
 import '../widgets/mini_player_bar.dart';
 import '../widgets/status_menu_button.dart';
 
@@ -119,10 +121,29 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
               : book.progress.clamp(0.0, 1.0));
     final chapter = book.chapterMatch;
 
-    final progressLabel = book.isCompleted
+    final ownStarted =
+        book.hasStarted ||
+        (isActiveBook && player.position > const Duration(seconds: 1));
+    // A book split across several audio files shows the whole book's
+    // progress, with this file's live position folded in while it plays.
+    final whole = audioPartsOf(book, library.allBooks).length > 1
+        ? progressAcrossParts(
+            book,
+            library.allBooks,
+            liveFraction: isActiveBook ? progress : null,
+          )
+        : null;
+    final hasStarted = ownStarted || (whole?.hasStarted ?? false);
+    final isFinished = whole?.isCompleted ?? book.isCompleted;
+    final shownProgress = whole?.fraction ?? progress;
+    final shownTotal = whole != null ? whole.total : totalDuration;
+    final shownRemaining = whole != null ? whole.remaining : remaining;
+    final progressLabel = isFinished
         ? 'Finished'
-        : '${(progress * 100).round()}% completed'
-              '${remaining != null && remaining > Duration.zero ? ' · ${formatHumanDuration(remaining)} left' : ''}';
+        : !hasStarted
+        ? 'Not started${shownTotal != null ? ' · ${formatHumanDuration(shownTotal)}' : ''}'
+        : '${(shownProgress * 100).round()}% completed'
+              '${shownRemaining != null && shownRemaining > Duration.zero ? ' · ${formatHumanDuration(shownRemaining)} left' : ''}';
 
     final summaryParts = <String>[
       if (totalDuration != null) formatHumanDuration(totalDuration),
@@ -243,62 +264,87 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                             ),
                           ],
                           const SizedBox(height: ChapterSpacing.xl),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      progressLabel,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w500,
-                                            color: colors.ink,
+                          ChapterCard(
+                            padding: const EdgeInsets.all(ChapterSpacing.md),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        progressLabel,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w500,
+                                              color: colors.ink,
+                                            ),
+                                      ),
+                                      if (hasStarted) ...[
+                                        const SizedBox(height: 8),
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            ChapterRadius.pill,
                                           ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(
-                                        ChapterRadius.pill,
-                                      ),
-                                      child: LinearProgressIndicator(
-                                        value: book.isCompleted
-                                            ? 1.0
-                                            : progress,
-                                        minHeight: 7,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: ChapterSpacing.md),
-                              SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: IconButton.filled(
-                                  key: const Key('book-detail-play-button'),
-                                  tooltip: isPlaying ? 'Pause' : 'Play',
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: colors.accent,
-                                    foregroundColor: colors.paper,
-                                    shape: const CircleBorder(),
-                                  ),
-                                  iconSize: 26,
-                                  onPressed: () =>
-                                      _togglePlayForBook(player, book),
-                                  icon: Icon(
-                                    isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
+                                          child: LinearProgressIndicator(
+                                            value: isFinished
+                                                ? 1.0
+                                                : shownProgress,
+                                            minHeight: 7,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: ChapterSpacing.md),
+                                SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: IconButton.filled(
+                                    key: const Key('book-detail-play-button'),
+                                    tooltip: isPlaying ? 'Pause' : 'Play',
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: colors.accent,
+                                      foregroundColor: colors.paper,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(
+                                          ChapterRadius.lg,
+                                        ),
+                                      ),
+                                    ),
+                                    iconSize: 26,
+                                    onPressed: () =>
+                                        _togglePlayForBook(player, book),
+                                    icon: Icon(
+                                      isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          if (chapter != null && library.hasChapterApp) ...[
+                            const SizedBox(height: ChapterSpacing.md),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    library.openInChapter(chapter.workId),
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Open in Chapter'),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -308,10 +354,12 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     delegate: _TabBarHeaderDelegate(
                       backgroundColor: theme.scaffoldBackgroundColor,
                       tabBar: TabBar(
-                        indicatorColor: colors.accent,
-                        labelColor: colors.accent,
-                        unselectedLabelColor: colors.inkMuted,
-                        dividerColor: colors.line.withValues(alpha: 0.45),
+                        padding: const EdgeInsets.fromLTRB(
+                          ChapterSpacing.gutter,
+                          0,
+                          ChapterSpacing.gutter,
+                          ChapterSpacing.sm,
+                        ),
                         labelPadding: const EdgeInsets.symmetric(horizontal: 8),
                         tabs: const [
                           Tab(key: Key('book-detail-tab-about'), text: 'About'),
@@ -338,7 +386,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     ),
                     _ChaptersTabBody(
                       book: book,
-                      isActiveBook: isActiveBook,
+                      library: library,
                       player: player,
                     ),
                     _SeriesTabBody(
@@ -475,10 +523,10 @@ class _TabBarHeaderDelegate extends SliverPersistentHeaderDelegate {
   final Color backgroundColor;
 
   @override
-  double get minExtent => tabBar.preferredSize.height;
+  double get minExtent => 44;
 
   @override
-  double get maxExtent => tabBar.preferredSize.height;
+  double get maxExtent => 44;
 
   @override
   Widget build(
@@ -515,6 +563,12 @@ class _AboutTabBody extends StatelessWidget {
     final hasDescription =
         book.displayDescription != null &&
         book.displayDescription!.trim().isNotEmpty;
+    final audioParts = audioPartsOf(book, library.allBooks);
+    Duration? partsTotal = Duration.zero;
+    for (final (_, p) in audioParts) {
+      final d = p.effectiveDuration;
+      partsTotal = d == null || partsTotal == null ? null : partsTotal + d;
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -525,12 +579,9 @@ class _AboutTabBody extends StatelessWidget {
       ),
       children: [
         if (hasDescription)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(ChapterSpacing.lg),
-              child: _ExpandableDescription(
-                text: book.displayDescription!.trim(),
-              ),
+          ChapterCard(
+            child: _ExpandableDescription(
+              text: book.displayDescription!.trim(),
             ),
           ),
         if (book.displayGenres.isNotEmpty) ...[
@@ -555,142 +606,144 @@ class _AboutTabBody extends StatelessWidget {
               ),
             ),
           ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(ChapterSpacing.lg),
-            child: Column(
-              children: [
-                _DetailFactRow(label: 'Author', value: book.displayAuthor),
-                if (book.displayNarrator != null)
-                  _DetailFactRow(
-                    label: 'Narrator',
-                    value: book.displayNarrator!,
-                  ),
-                if (book.displaySeries != null)
-                  _DetailFactRow(label: 'Series', value: book.displaySeries!),
-                if (chapter?.publisher != null)
-                  _DetailFactRow(
-                    label: 'Publisher',
-                    value: chapter!.publisher!,
-                  ),
-                if (totalDuration != null)
-                  _DetailFactRow(
-                    label: 'Length',
-                    value: formatClockDuration(totalDuration!),
-                  ),
-                if (book.displayYear != null)
-                  _DetailFactRow(
-                    label: 'Published',
-                    value: '${book.displayYear}',
-                  ),
-                if (book.language != null)
-                  _DetailFactRow(label: 'Language', value: book.language!),
-                if (book.chapters.isNotEmpty)
-                  _DetailFactRow(
-                    label: 'Chapters',
-                    value: '${book.chapters.length} chapters',
-                  ),
+        ChapterCard(
+          child: Column(
+            children: [
+              _DetailFactRow(label: 'Author', value: book.displayAuthor),
+              if (book.displayNarrator != null)
+                _DetailFactRow(label: 'Narrator', value: book.displayNarrator!),
+              if (book.displaySeries != null)
+                _DetailFactRow(label: 'Series', value: book.displaySeries!),
+              if (chapter?.publisher != null)
+                _DetailFactRow(label: 'Publisher', value: chapter!.publisher!),
+              if (totalDuration != null)
                 _DetailFactRow(
-                  label: 'Format',
-                  value:
-                      '${book.fileExtension.isEmpty ? 'Audio' : book.fileExtension} · ${formatFileSize(book.fileSizeBytes)}',
+                  label: 'Length',
+                  value: formatClockDuration(totalDuration!),
                 ),
-                if (book.bitrate != null)
-                  _DetailFactRow(
-                    label: 'Bitrate',
-                    value: '${(book.bitrate! / 1000).round()} kbps',
-                  ),
-                if (book.sampleRate != null)
-                  _DetailFactRow(
-                    label: 'Sample Rate',
-                    value: '${book.sampleRate} Hz',
-                  ),
-                _DetailFactRow(label: 'File Name', value: book.fileName),
-                _DetailFactRow(label: 'Folder Path', value: book.filePath),
-              ],
-            ),
+              if (audioParts.length > 1)
+                _DetailFactRow(
+                  label: 'Parts',
+                  value:
+                      'Part ${audioParts.firstWhere((p) => p.$2.id == book.id).$1} of ${audioParts.length}'
+                      '${partsTotal != null ? ' · ${formatClockDuration(partsTotal)} in all' : ''}',
+                ),
+              if (book.displayYear != null)
+                _DetailFactRow(
+                  label: 'Published',
+                  value: '${book.displayYear}',
+                ),
+              if (book.language != null)
+                _DetailFactRow(label: 'Language', value: book.language!),
+              if (book.chapters.isNotEmpty)
+                _DetailFactRow(
+                  label: 'Chapters',
+                  value: '${book.chapters.length} chapters',
+                ),
+              _DetailFactRow(
+                label: 'Format',
+                value:
+                    '${book.fileExtension.isEmpty ? 'Audio' : book.fileExtension} · ${formatFileSize(book.fileSizeBytes)}',
+              ),
+              if (book.bitrate != null)
+                _DetailFactRow(
+                  label: 'Bitrate',
+                  value: '${(book.bitrate! / 1000).round()} kbps',
+                ),
+              if (book.sampleRate != null)
+                _DetailFactRow(
+                  label: 'Sample Rate',
+                  value: '${book.sampleRate} Hz',
+                ),
+              _DetailFactRow(label: 'File Name', value: book.fileName),
+              _DetailFactRow(label: 'Folder Path', value: book.filePath),
+            ],
           ),
         ),
         const _SectionHeading('Chapter Link'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(ChapterSpacing.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
+        ChapterCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    chapter != null
+                        ? Icons.cloud_done_rounded
+                        : Icons.link_rounded,
+                    color: colors.accent,
+                  ),
+                  const SizedBox(width: ChapterSpacing.sm),
+                  Expanded(
+                    child: Text(
                       chapter != null
-                          ? Icons.cloud_done_rounded
-                          : Icons.link_rounded,
-                      color: colors.accent,
-                    ),
-                    const SizedBox(width: ChapterSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        chapter != null
-                            ? 'Linked to "${chapter!.title}"'
-                            : 'Link to Chapter Book',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                          ? 'Linked to "${chapter!.title}"'
+                          : 'Link to Chapter Book',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: ChapterSpacing.sm),
+              if (chapter != null) ...[
+                if (chapter!.readingStatus != null || chapter!.rating != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: ChapterSpacing.sm),
+                    child: Text(
+                      [
+                        if (chapter!.readingStatus != null)
+                          chapter!.readingStatus!,
+                        if (chapter!.rating != null) '${chapter!.rating}★',
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.inkMuted,
+                      ),
+                    ),
+                  ),
+                Wrap(
+                  spacing: ChapterSpacing.sm,
+                  runSpacing: ChapterSpacing.xs,
+                  children: [
+                    if (library.hasChapterApp)
+                      FilledButton.tonalIcon(
+                        onPressed: () => library.openInChapter(chapter!.workId),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: const Text('Open in Chapter'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          openChapterPickerDialog(context, library, book),
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                      label: const Text('Change'),
+                    ),
+                    TextButton(
+                      onPressed: () => library.unlinkChapterBook(book.id),
+                      child: const Text('Unlink'),
                     ),
                   ],
                 ),
-                const SizedBox(height: ChapterSpacing.sm),
-                if (chapter != null) ...[
-                  if (chapter!.readingStatus != null || chapter!.rating != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: ChapterSpacing.sm),
-                      child: Text(
-                        [
-                          if (chapter!.readingStatus != null)
-                            chapter!.readingStatus!,
-                          if (chapter!.rating != null) '${chapter!.rating}★',
-                        ].join(' · '),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.inkMuted,
-                        ),
-                      ),
-                    ),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () =>
-                            openChapterPickerDialog(context, library, book),
-                        icon: const Icon(Icons.swap_horiz_rounded),
-                        label: const Text('Change'),
-                      ),
-                      const SizedBox(width: ChapterSpacing.sm),
-                      TextButton(
-                        onPressed: () => library.unlinkChapterBook(book.id),
-                        child: const Text('Unlink'),
-                      ),
-                    ],
+              ] else ...[
+                Text(
+                  library.chapterBooks.isEmpty
+                      ? 'Connect Chapter in Settings to sync descriptions, series, genres, and audiobook cover art.'
+                      : 'Not linked yet. Link this track to a book from your Chapter library.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.inkMuted,
                   ),
-                ] else ...[
-                  Text(
-                    library.chapterBooks.isEmpty
-                        ? 'Connect Chapter in Settings to sync descriptions, series, genres, and audiobook cover art.'
-                        : 'Not linked yet. Link this track to a book from your Chapter library.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.inkMuted,
-                    ),
+                ),
+                if (library.chapterBooks.isNotEmpty) ...[
+                  const SizedBox(height: ChapterSpacing.sm),
+                  FilledButton.tonalIcon(
+                    onPressed: () =>
+                        openChapterPickerDialog(context, library, book),
+                    icon: const Icon(Icons.menu_book_rounded),
+                    label: const Text('Link with Chapter Book'),
                   ),
-                  if (library.chapterBooks.isNotEmpty) ...[
-                    const SizedBox(height: ChapterSpacing.sm),
-                    FilledButton.tonalIcon(
-                      onPressed: () =>
-                          openChapterPickerDialog(context, library, book),
-                      icon: const Icon(Icons.menu_book_rounded),
-                      label: const Text('Link with Chapter Book'),
-                    ),
-                  ],
                 ],
               ],
-            ),
+            ],
           ),
         ),
       ],
@@ -698,21 +751,106 @@ class _AboutTabBody extends StatelessWidget {
   }
 }
 
-class _ChaptersTabBody extends StatelessWidget {
+class _ChaptersTabBody extends StatefulWidget {
   const _ChaptersTabBody({
     required this.book,
-    required this.isActiveBook,
+    required this.library,
     required this.player,
   });
 
   final Audiobook book;
-  final bool isActiveBook;
+  final LibraryController library;
   final PlayerController player;
+
+  @override
+  State<_ChaptersTabBody> createState() => _ChaptersTabBodyState();
+}
+
+class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
+  Audiobook get book => widget.book;
+  LibraryController get library => widget.library;
+  PlayerController get player => widget.player;
+
+  /// The parts whose chapters are showing: at first the one playing, else
+  /// the file this screen was opened for.
+  Set<String>? _open;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.chapterColors;
+    final parts = audioPartsOf(book, library.allBooks);
+    final open = _open ??= {
+      parts.any((e) => e.$2.id == player.currentBookId)
+          ? player.currentBookId!
+          : book.id,
+    };
+
+    if (parts.length > 1) {
+      // One book in several files (Binding 13 Part 1 and Part 2): every
+      // part, with its chapters, this one included.
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(
+          ChapterSpacing.gutter,
+          ChapterSpacing.lg,
+          ChapterSpacing.gutter,
+          ChapterSpacing.xxxl,
+        ),
+        children: [
+          Text(
+            '${parts.length} audiobook parts',
+            key: const ValueKey('book-detail-audio-parts'),
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: colors.ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          for (final (number, part) in parts) ...[
+            const SizedBox(height: ChapterSpacing.lg),
+            _partHeader(
+              context,
+              number,
+              part,
+              expanded: open.contains(part.id),
+            ),
+            if (!open.contains(part.id))
+              const SizedBox.shrink()
+            else if (part.chapters.isEmpty)
+              ChapterCard(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  key: ValueKey('book-detail-part-play-${part.id}'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  leading: Icon(
+                    part.isCompleted
+                        ? Icons.check_circle_rounded
+                        : Icons.play_circle_outline_rounded,
+                    color: part.isCompleted ? colors.success : colors.inkMuted,
+                  ),
+                  title: Text(
+                    'No chapter markers',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  subtitle: Text(
+                    'Plays from where you left off',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.inkMuted,
+                    ),
+                  ),
+                  onTap: () => player.openAndPlay(part),
+                ),
+              )
+            else
+              for (var idx = 0; idx < part.chapters.length; idx++) ...[
+                SizedBox(
+                  height: idx == 0 ? ChapterSpacing.sm : ChapterSpacing.xs,
+                ),
+                _chapterTile(context, part, idx, keyPrefix: part.id),
+              ],
+          ],
+        ],
+      );
+    }
 
     if (book.chapters.isEmpty) {
       return ListView(
@@ -750,12 +888,6 @@ class _ChaptersTabBody extends StatelessWidget {
       );
     }
 
-    final totalDuration =
-        book.effectiveDuration ??
-        (isActiveBook ? player.duration : null) ??
-        Duration.zero;
-    final activePos = isActiveBook ? player.position : book.position;
-    final currentIdx = book.chapterIndexAt(activePos);
     final completedCount = book.completedChapterCount;
 
     return ListView.separated(
@@ -789,150 +921,339 @@ class _ChaptersTabBody extends StatelessWidget {
             ],
           );
         }
+        return _chapterTile(context, book, itemIdx - 1);
+      },
+    );
+  }
 
-        final idx = itemIdx - 1;
-        final ch = book.chapters[idx];
-        final (chStart, chEnd) = book.chapterRangeAt(idx, totalDuration);
-        final chDur = chEnd > chStart ? chEnd - chStart : Duration.zero;
-        final isCompleted = book.isChapterCompleted(idx);
-        final isCurrent = !book.isCompleted && idx == currentIdx;
-        var areThisAndPreviousFinished = idx > 0;
-        if (areThisAndPreviousFinished) {
-          for (var i = 0; i <= idx; i++) {
-            if (!book.isChapterCompleted(i)) {
-              areThisAndPreviousFinished = false;
-              break;
-            }
-          }
-        }
-
-        var currentFraction = 0.0;
-        var currentRel = Duration.zero;
-        if (isCurrent && chDur > Duration.zero) {
-          final rawRel = activePos - chStart;
-          currentRel = rawRel.isNegative
-              ? Duration.zero
-              : (rawRel > chDur ? chDur : rawRel);
-          currentFraction = (currentRel.inMilliseconds / chDur.inMilliseconds)
-              .clamp(0.0, 1.0);
-        }
-
-        return Card(
-          margin: EdgeInsets.zero,
-          color: isCurrent
-              ? colors.accentSoft.withValues(
-                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.35,
-                )
-              : null,
-          child: ListTile(
-            key: ValueKey('book-detail-chapter-$idx'),
-            contentPadding: const EdgeInsets.only(left: 16, right: 6),
-            leading: Icon(
-              isCompleted
-                  ? Icons.check_circle_rounded
-                  : isCurrent
-                  ? Icons.play_circle_filled_rounded
-                  : Icons.play_circle_outline_rounded,
-              color: isCompleted
-                  ? colors.success
-                  : isCurrent
-                  ? colors.accent
-                  : colors.inkMuted,
-            ),
-            title: Text(
-              ch.title,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: isCompleted ? colors.inkMuted : colors.ink,
-                fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+  /// "Part 2", its length and how many of its chapters are done.
+  Widget _partHeader(
+    BuildContext context,
+    int number,
+    Audiobook part, {
+    required bool expanded,
+  }) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final isThis = part.id == book.id;
+    final length = part.effectiveDuration;
+    final facts = [
+      if (length != null) formatHumanDuration(length),
+      if (part.chapters.isNotEmpty)
+        '${part.completedChapterCount}/${part.chapters.length} completed'
+      else if (part.isCompleted)
+        'Finished',
+    ];
+    // Tap to show or hide this part's chapters.
+    return InkWell(
+      key: ValueKey('book-detail-part-$number'),
+      borderRadius: BorderRadius.circular(ChapterRadius.sm),
+      onTap: () => setState(() {
+        if (!_open!.remove(part.id)) _open!.add(part.id);
+      }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: ChapterSpacing.xs),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              'Part $number',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontFamily: ChapterTypography.serif,
+                color: isThis ? colors.accent : colors.ink,
               ),
             ),
-            subtitle: isCurrent
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          chDur > Duration.zero
-                              ? '${formatClockDuration(currentRel)} / ${formatClockDuration(chDur)} • ${(currentFraction * 100).round()}%'
-                              : 'Current chapter',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.accent,
-                          ),
-                        ),
-                        if (chDur > Duration.zero) ...[
-                          const SizedBox(height: 5),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              ChapterRadius.pill,
-                            ),
-                            child: LinearProgressIndicator(
-                              value: currentFraction,
-                              minHeight: 4,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : isCompleted
-                ? Text(
-                    'Completed',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.inkMuted,
-                    ),
-                  )
-                : null,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (chDur > Duration.zero)
-                  Text(
-                    formatChapterDuration(chDur),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.inkMuted,
-                    ),
-                  ),
-                const SizedBox(width: 2),
-                StatusMenuButton(
-                  menuKey: ValueKey('book-detail-chapter-menu-$idx'),
-                  isFinished: isCompleted,
-                  isNotStarted:
-                      !isCompleted &&
-                      (!isCurrent || currentRel == Duration.zero),
-                  areThisAndPreviousFinished: areThisAndPreviousFinished,
-                  onMarkFinished: () =>
-                      player.setChapterStatus(book, idx, finished: true),
-                  onMarkThisAndPreviousFinished: idx > 0
-                      ? () => player.markChaptersFinishedUpTo(book, idx)
-                      : null,
-                  onMarkNotStarted: () =>
-                      player.setChapterStatus(book, idx, finished: false),
+            if (isThis) ...[
+              const SizedBox(width: ChapterSpacing.sm),
+              const ChapterPill(
+                label: 'This file',
+                tone: ChapterPillTone.accent,
+              ),
+            ],
+            const SizedBox(width: ChapterSpacing.sm),
+            Expanded(
+              child: Text(
+                facts.join(' · '),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.inkMuted,
                 ),
-              ],
+              ),
             ),
-            onTap: () => player.playChapter(book, idx),
+            const SizedBox(width: ChapterSpacing.xs),
+            AnimatedRotation(
+              turns: expanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(
+                Icons.expand_more_rounded,
+                semanticLabel: expanded ? 'Hide chapters' : 'Show chapters',
+                color: colors.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chapterTile(
+    BuildContext context,
+    Audiobook book,
+    int idx, {
+    String keyPrefix = '',
+  }) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final isActiveBook = player.currentBookId == book.id;
+    final totalDuration =
+        book.effectiveDuration ??
+        (isActiveBook ? player.duration : null) ??
+        Duration.zero;
+    final activePos = isActiveBook ? player.position : book.position;
+    final currentIdx = book.chapterIndexAt(activePos);
+
+    final ch = book.chapters[idx];
+    final (chStart, chEnd) = book.chapterRangeAt(idx, totalDuration);
+    final chDur = chEnd > chStart ? chEnd - chStart : Duration.zero;
+    final isCompleted = book.isChapterCompleted(idx);
+    final isCurrent = !book.isCompleted && idx == currentIdx;
+    var areThisAndPreviousFinished = idx > 0;
+    if (areThisAndPreviousFinished) {
+      for (var i = 0; i <= idx; i++) {
+        if (!book.isChapterCompleted(i)) {
+          areThisAndPreviousFinished = false;
+          break;
+        }
+      }
+    }
+
+    var currentFraction = 0.0;
+    var currentRel = Duration.zero;
+    if (isCurrent && chDur > Duration.zero) {
+      final rawRel = activePos - chStart;
+      currentRel = rawRel.isNegative
+          ? Duration.zero
+          : (rawRel > chDur ? chDur : rawRel);
+      currentFraction = (currentRel.inMilliseconds / chDur.inMilliseconds)
+          .clamp(0.0, 1.0);
+    }
+
+    return ChapterCard(
+      padding: EdgeInsets.zero,
+      borderColor: isCurrent ? colors.accent.withValues(alpha: 0.45) : null,
+      color: isCurrent
+          ? colors.accentSoft.withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.28 : 0.35,
+            )
+          : null,
+      child: ListTile(
+        key: ValueKey(
+          keyPrefix.isEmpty
+              ? 'book-detail-chapter-$idx'
+              : 'book-detail-chapter-$keyPrefix-$idx',
+        ),
+        contentPadding: const EdgeInsets.only(left: 16, right: 6),
+        leading: Icon(
+          isCompleted
+              ? Icons.check_circle_rounded
+              : isCurrent
+              ? Icons.play_circle_filled_rounded
+              : Icons.play_circle_outline_rounded,
+          color: isCompleted
+              ? colors.success
+              : isCurrent
+              ? colors.accent
+              : colors.inkMuted,
+        ),
+        title: Text(
+          ch.title,
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: isCompleted ? colors.inkMuted : colors.ink,
+            fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
           ),
-        );
-      },
+        ),
+        subtitle: isCurrent
+            ? Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      chDur > Duration.zero
+                          ? '${formatClockDuration(currentRel)} / ${formatClockDuration(chDur)} • ${(currentFraction * 100).round()}%'
+                          : 'Current chapter',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.accent,
+                      ),
+                    ),
+                    if (chDur > Duration.zero) ...[
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(ChapterRadius.pill),
+                        child: LinearProgressIndicator(
+                          value: currentFraction,
+                          minHeight: 4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              )
+            : isCompleted
+            ? Text(
+                'Completed',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.inkMuted,
+                ),
+              )
+            : null,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (chDur > Duration.zero)
+              Text(
+                formatChapterDuration(chDur),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.inkMuted,
+                ),
+              ),
+            const SizedBox(width: 2),
+            StatusMenuButton(
+              menuKey: ValueKey(
+                keyPrefix.isEmpty
+                    ? 'book-detail-chapter-menu-$idx'
+                    : 'book-detail-chapter-menu-$keyPrefix-$idx',
+              ),
+              isFinished: isCompleted,
+              isNotStarted:
+                  !isCompleted && (!isCurrent || currentRel == Duration.zero),
+              areThisAndPreviousFinished: areThisAndPreviousFinished,
+              onMarkFinished: () =>
+                  player.setChapterStatus(book, idx, finished: true),
+              onMarkThisAndPreviousFinished: idx > 0
+                  ? () => player.markChaptersFinishedUpTo(book, idx)
+                  : null,
+              onMarkNotStarted: () =>
+                  player.setChapterStatus(book, idx, finished: false),
+            ),
+          ],
+        ),
+        onTap: () => player.playChapter(book, idx),
+      ),
     );
   }
 }
 
+/// Where a book in the series stands, as Chapter's series page shows it.
+enum _SeriesState { read, reading, inLibrary, notInLibrary }
+
+/// One book of the series. A book split into several audiobook files
+/// (Binding 13 Part 1 and Part 2) is one entry with several [audioParts]; a
+/// book published in parts (A Storm of Swords) is one entry whose
+/// [publishedParts] counts them.
 class _SeriesEntry {
-  const _SeriesEntry({
+  _SeriesEntry({
     required this.title,
     required this.author,
     this.position,
-    this.localBook,
     this.chapterBook,
   });
 
-  final String title;
-  final String author;
-  final double? position;
-  final Audiobook? localBook;
-  final ChapterBookDetails? chapterBook;
+  String title;
+  String author;
+  double? position;
+
+  /// Chapter's record of the whole book, when Prologue has it.
+  ChapterBookDetails? chapterBook;
+
+  /// The audiobook files of this book, in part order.
+  final List<(int, Audiobook)> _audio = [];
+
+  /// The parts Chapter's catalogue says this book was published in.
+  final Set<String> publishedParts = {};
+
+  List<Audiobook> get audioParts => [for (final (_, b) in _audio) b];
+  Audiobook? get localBook => _audio.isEmpty ? null : _audio.first.$2;
+
+  void addAudio(Audiobook book, int? part) {
+    if (_audio.any((e) => e.$2.id == book.id)) return;
+    _audio.add((part ?? _audio.length + 1, book));
+    _audio.sort((a, b) => a.$1.compareTo(b.$1));
+  }
+
+  bool contains(String bookId) => _audio.any((e) => e.$2.id == bookId);
+
+  String? get _chapterStatus => chapterBook?.readingStatus?.toLowerCase();
+
+  bool get isFinished =>
+      (_audio.isNotEmpty && _audio.every((e) => e.$2.isCompleted)) ||
+      _chapterStatus == 'read';
+
+  bool get hasStarted =>
+      _audio.any((e) => e.$2.hasStarted) || _chapterStatus == 'reading';
+
+  _SeriesState get state => isFinished
+      ? _SeriesState.read
+      : hasStarted
+      ? _SeriesState.reading
+      : _audio.isNotEmpty
+      ? _SeriesState.inLibrary
+      : _SeriesState.notInLibrary;
+
+  /// How far through the audiobook, across all its parts.
+  double get progress {
+    if (_audio.isEmpty) return 0;
+    var total = 0;
+    var heard = 0.0;
+    for (final (_, b) in _audio) {
+      final ms = b.effectiveDuration?.inMilliseconds ?? 0;
+      if (ms <= 0) {
+        return _audio.fold<double>(0, (s, e) => s + e.$2.progress) /
+            _audio.length;
+      }
+      total += ms;
+      heard += ms * b.progress;
+    }
+    return total == 0 ? 0 : (heard / total).clamp(0.0, 1.0);
+  }
+
+  /// The part to open: the one being listened to, else the first unfinished.
+  Audiobook? get nextPart {
+    for (final (_, b) in _audio) {
+      if (b.isInProgress) return b;
+    }
+    for (final (_, b) in _audio) {
+      if (!b.isCompleted) return b;
+    }
+    return localBook;
+  }
+
+  int? get year => chapterBook?.firstPublishedYear ?? localBook?.displayYear;
+  double? get rating => chapterBook?.rating ?? localBook?.displayRating;
+  String? get description {
+    final raw = chapterBook?.description ?? localBook?.displayDescription;
+    if (raw == null || raw.trim().isEmpty) return null;
+    return raw.trim();
+  }
+
+  String? get coverUrl => chapterBook?.coverUrl;
+
+  Duration? get duration {
+    if (_audio.isNotEmpty) {
+      var sum = Duration.zero;
+      for (final (_, b) in _audio) {
+        final d = b.effectiveDuration;
+        if (d == null || d <= Duration.zero) return null;
+        sum += d;
+      }
+      return sum;
+    }
+    final sec = chapterBook?.audioDurationSec;
+    if (sec != null && sec > 0) return Duration(seconds: sec);
+    return null;
+  }
 }
 
 class _SeriesTabBody extends StatelessWidget {
@@ -959,67 +1280,111 @@ class _SeriesTabBody extends StatelessWidget {
     return null;
   }
 
-  static String _formatPos(double pos) {
-    final clean = pos == pos.roundToDouble()
-        ? pos.toInt().toString()
-        : pos.toString();
-    return 'Book #$clean';
+  static String _formatPos(double pos) =>
+      pos == pos.roundToDouble() ? pos.toInt().toString() : pos.toString();
+
+  static String _titleKey(String title) =>
+      splitAudioPart(title).$1.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// The series' books in reading order, with split audiobooks and books
+  /// published in parts each folded into one entry.
+  static List<_SeriesEntry> entriesFor(
+    String seriesName,
+    LibraryController library,
+  ) {
+    final normalized = seriesName.toLowerCase();
+    final entries = <_SeriesEntry>[];
+    final byWork = <String, _SeriesEntry>{};
+    final byTitle = <String, _SeriesEntry>{};
+
+    _SeriesEntry entryFor({
+      required String? workKey,
+      required String title,
+      required String author,
+      double? position,
+      ChapterBookDetails? whole,
+    }) {
+      final titleKey = _titleKey(title);
+      var entry =
+          (workKey == null ? null : byWork[workKey]) ?? byTitle[titleKey];
+      if (entry == null) {
+        entry = _SeriesEntry(
+          title: splitAudioPart(title).$1,
+          author: author,
+          position: position,
+          chapterBook: whole,
+        );
+        entries.add(entry);
+      } else {
+        entry.position ??= position;
+        if (whole != null && entry.chapterBook == null) {
+          entry.chapterBook = whole;
+          entry.title = whole.title;
+        }
+      }
+      if (workKey != null) byWork[workKey] = entry;
+      byTitle[titleKey] = entry;
+      return entry;
+    }
+
+    final chapterById = {for (final c in library.chapterBooks) c.workId: c};
+
+    for (final local in library.allBooks) {
+      if (_seriesNameFor(local)?.toLowerCase() != normalized) continue;
+      final match = local.chapterMatch;
+      final partOf = match?.partOfId;
+      final whole = partOf != null ? chapterById[partOf] : match;
+      final (base, filePart) = splitAudioPart(local.displayTitle);
+      final entry = entryFor(
+        workKey: partOf ?? match?.workId,
+        title:
+            whole?.title ??
+            (partOf != null ? match?.partOfTitle : null) ??
+            base,
+        author: local.displayAuthor,
+        position: whole?.seriesPosition ?? match?.seriesPosition,
+        whole: whole,
+      );
+      entry.addAudio(
+        local,
+        match?.partNumber ?? filePart ?? splitAudioPart(local.title).$2,
+      );
+      if (partOf != null && match != null) {
+        entry.publishedParts.add(match.workId);
+      }
+    }
+
+    for (final cb in library.chapterBooks) {
+      final partOf = cb.partOfId;
+      final whole = partOf != null ? chapterById[partOf] : cb;
+      final series = (whole ?? cb).seriesName?.trim().toLowerCase();
+      if (series != normalized) continue;
+      final entry = entryFor(
+        workKey: partOf ?? cb.workId,
+        title: whole?.title ?? cb.partOfTitle ?? cb.title,
+        author: cb.authorsLabel,
+        position: (whole ?? cb).seriesPosition,
+        whole: whole,
+      );
+      if (partOf != null) entry.publishedParts.add(cb.workId);
+    }
+
+    entries.sort((a, b) {
+      final aPos = a.position ?? double.maxFinite;
+      final bPos = b.position ?? double.maxFinite;
+      final posCmp = aPos.compareTo(bPos);
+      if (posCmp != 0) return posCmp;
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return entries;
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = context.chapterColors;
     final seriesName = _seriesNameFor(book);
-    final normalizedSeries = seriesName?.toLowerCase();
-
-    final entries = <_SeriesEntry>[];
-    if (normalizedSeries != null) {
-      final representedWorkIds = <String>{};
-      final representedTitles = <String>{};
-
-      for (final local in library.allBooks) {
-        final localSeries = _seriesNameFor(local)?.toLowerCase();
-        if (localSeries != normalizedSeries) continue;
-        entries.add(
-          _SeriesEntry(
-            title: local.displayTitle,
-            author: local.displayAuthor,
-            position: local.chapterMatch?.seriesPosition,
-            localBook: local,
-            chapterBook: local.chapterMatch,
-          ),
-        );
-        final workId = local.chapterMatch?.workId;
-        if (workId != null && workId.isNotEmpty) {
-          representedWorkIds.add(workId);
-        }
-        representedTitles.add(local.displayTitle.trim().toLowerCase());
-      }
-
-      for (final cb in library.chapterBooks) {
-        final cbSeries = cb.seriesName?.trim().toLowerCase();
-        if (cbSeries != normalizedSeries) continue;
-        if (representedWorkIds.contains(cb.workId)) continue;
-        if (representedTitles.contains(cb.title.trim().toLowerCase())) continue;
-        entries.add(
-          _SeriesEntry(
-            title: cb.title,
-            author: cb.authorsLabel,
-            position: cb.seriesPosition,
-            chapterBook: cb,
-          ),
-        );
-      }
-
-      entries.sort((a, b) {
-        final aPos = a.position ?? double.maxFinite;
-        final bPos = b.position ?? double.maxFinite;
-        final posCmp = aPos.compareTo(bPos);
-        if (posCmp != 0) return posCmp;
-        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-      });
-    }
+    final entries = seriesName == null
+        ? const <_SeriesEntry>[]
+        : entriesFor(seriesName, library);
 
     if (seriesName == null || entries.isEmpty) {
       return ListView(
@@ -1029,198 +1394,742 @@ class _SeriesTabBody extends StatelessWidget {
           ChapterSpacing.gutter,
           ChapterSpacing.xxxl,
         ),
-        children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.collections_bookmark_outlined,
-                size: 40,
-                color: colors.inkMuted,
-              ),
-              const SizedBox(height: ChapterSpacing.sm),
-              Text(
-                'Not part of a series',
-                style: theme.textTheme.titleMedium?.copyWith(color: colors.ink),
-              ),
-              const SizedBox(height: ChapterSpacing.xs),
-              Text(
-                'No series metadata was found for this audiobook.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.inkMuted,
-                ),
-              ),
-            ],
+        children: const [
+          ChapterEmptyState(
+            icon: Icons.collections_bookmark_outlined,
+            title: 'Not part of a series',
+            body: 'No series metadata was found for this audiobook.',
           ),
         ],
       );
     }
 
-    final localCount = entries.where((e) => e.localBook != null).length;
+    final tally = <String, int>{};
+    for (final e in entries) {
+      if (e.author.isNotEmpty && e.author != 'Unknown Author') {
+        tally[e.author] = (tally[e.author] ?? 0) + 1;
+      }
+    }
+    final author =
+        (tally.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+            .firstOrNull
+            ?.key;
 
-    return ListView.separated(
+    final years = [
+      for (final e in entries)
+        if (e.year != null && e.year! > 0) e.year!,
+    ]..sort();
+    final yearSpan = years.isEmpty
+        ? null
+        : years.first != years.last
+        ? '${years.first}–${years.last}'
+        : '${years.first}';
+
+    final heard = [
+      for (final e in entries)
+        if (e.audioParts.isNotEmpty) e.duration,
+    ];
+    final totalDuration = heard.isNotEmpty && heard.every((d) => d != null)
+        ? heard.fold<Duration>(Duration.zero, (sum, d) => sum + d!)
+        : null;
+
+    final ratings = [
+      for (final e in entries)
+        if (e.rating != null && e.rating! > 0) e.rating!,
+    ];
+    final avgRating = ratings.isEmpty
+        ? null
+        : ratings.reduce((a, b) => a + b) / ratings.length;
+
+    return ListView(
       padding: const EdgeInsets.fromLTRB(
         ChapterSpacing.gutter,
         ChapterSpacing.lg,
         ChapterSpacing.gutter,
         ChapterSpacing.xxxl,
       ),
-      itemCount: entries.length + 1,
-      separatorBuilder: (_, idx) =>
-          SizedBox(height: idx == 0 ? ChapterSpacing.sm : ChapterSpacing.xs),
-      itemBuilder: (context, itemIdx) {
-        if (itemIdx == 0) {
-          return Row(
-            children: [
-              Expanded(
-                child: Text(
-                  seriesName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colors.ink,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: ChapterSpacing.sm),
-              Text(
-                '$localCount/${entries.length} in Audiobooks',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.inkMuted,
-                ),
-              ),
-            ],
-          );
-        }
+      children: [
+        _SeriesHeaderCard(
+          seriesName: seriesName,
+          entries: entries,
+          author: author,
+          yearSpan: yearSpan,
+          totalDuration: totalDuration,
+          avgRating: avgRating,
+        ),
+        const SizedBox(height: ChapterSpacing.lg),
+        _SeriesProgressCard(
+          currentBookId: book.id,
+          entries: entries,
+          openedFromPlayer: openedFromPlayer,
+        ),
+        const SizedBox(height: ChapterSpacing.lg),
+        ChapterSectionHeader(
+          title: 'Reading order',
+          subtitle:
+              '${entries.length} ${entries.length == 1 ? 'book' : 'books'}',
+        ),
+        const SizedBox(height: ChapterSpacing.md),
+        for (var idx = 0; idx < entries.length; idx++) ...[
+          if (idx > 0) const SizedBox(height: ChapterSpacing.lg),
+          _SeriesBookCard(
+            key: ValueKey('book-detail-series-item-$idx'),
+            entry: entries[idx],
+            currentBookId: book.id,
+            library: library,
+            openedFromPlayer: openedFromPlayer,
+          ),
+        ],
+      ],
+    );
+  }
+}
 
-        final entry = entries[itemIdx - 1];
-        final local = entry.localBook;
-        final isThisBook = local?.id == book.id;
+class _SeriesHeaderCard extends StatelessWidget {
+  const _SeriesHeaderCard({
+    required this.seriesName,
+    required this.entries,
+    required this.author,
+    required this.yearSpan,
+    required this.totalDuration,
+    required this.avgRating,
+  });
 
-        final statusLabel = isThisBook
-            ? 'This audiobook'
-            : local != null
-            ? (local.isCompleted
-                  ? 'Finished'
-                  : local.progress > 0
-                  ? '${(local.progress * 100).round()}% listened'
-                  : 'Audiobook')
-            : [
-                'Not in Audiobooks',
-                if (entry.chapterBook?.readingStatus != null)
-                  entry.chapterBook!.readingStatus!,
-              ].join(' · ');
+  static const double _cover = 120;
+  static const double _shrink = 14;
 
-        final metaParts = <String>[
-          if (entry.position != null) _formatPos(entry.position!),
-          if (entry.author.isNotEmpty) entry.author,
-        ];
+  final String seriesName;
+  final List<_SeriesEntry> entries;
+  final String? author;
+  final String? yearSpan;
+  final Duration? totalDuration;
+  final double? avgRating;
 
-        Widget leading;
-        if (local != null) {
-          leading = SizedBox(
-            width: 44,
-            height: 58,
-            child: Center(
-              child: BookCover(
-                book: local,
-                size: 44,
-                maxHeight: 58,
-                borderRadius: ChapterRadius.cover,
-              ),
-            ),
-          );
-        } else {
-          final coverUrl = entry.chapterBook?.coverUrl?.trim();
-          leading = SizedBox(
-            width: 44,
-            height: 58,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(ChapterRadius.cover),
-              child: (coverUrl != null && coverUrl.isNotEmpty)
-                  ? Image.network(
-                      coverUrl,
-                      width: 44,
-                      height: 58,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => ColoredBox(
-                        color: colors.surfaceMuted,
-                        child: Icon(
-                          Icons.menu_book_rounded,
-                          color: colors.inkMuted,
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final fanned = entries.take(4).toList();
+    final last = fanned.length - 1;
+
+    return ChapterCard(
+      color: colors.highlightSoft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (fanned.isNotEmpty) ...[
+            SizedBox(
+              height: _cover * 1.5,
+              width: double.infinity,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Fanned across the card, the last at the right edge; book
+                  // 1 on top. A single cover sits centred.
+                  final fan = last == 0
+                      ? 0.0
+                      : ((constraints.maxWidth - (_cover - _shrink * last)) /
+                                last)
+                            .clamp(0.0, _cover - _shrink * last);
+                  final span = _cover + fan * last;
+                  final inset = ((constraints.maxWidth - span) / 2).clamp(
+                    0.0,
+                    double.infinity,
+                  );
+                  return Stack(
+                    children: [
+                      for (var i = last; i >= 0; i--)
+                        Positioned(
+                          left: inset + fan * i,
+                          top: 8.0 * i,
+                          child: _SeriesCoverBox(
+                            entry: fanned[i],
+                            width: _cover - _shrink * i,
+                          ),
                         ),
-                      ),
-                    )
-                  : ColoredBox(
-                      color: colors.surfaceMuted,
-                      child: Icon(
-                        Icons.menu_book_rounded,
-                        color: colors.inkMuted,
-                      ),
-                    ),
-            ),
-          );
-        }
-
-        return Card(
-          margin: EdgeInsets.zero,
-          color: isThisBook
-              ? colors.accentSoft.withValues(
-                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.35,
-                )
-              : null,
-          child: ListTile(
-            key: ValueKey('book-detail-series-item-${itemIdx - 1}'),
-            leading: leading,
-            title: Text(
-              entry.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontFamily: ChapterTypography.serif,
-                color: local != null ? colors.ink : colors.inkMuted,
-                fontWeight: isThisBook ? FontWeight.w700 : FontWeight.w500,
+                    ],
+                  );
+                },
               ),
             ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: ChapterSpacing.lg),
+          ],
+          Semantics(
+            header: true,
+            child: Text(
+              seriesName,
+              style: theme.textTheme.displayMedium?.copyWith(
+                fontFamily: ChapterTypography.serif,
+                color: colors.ink,
+              ),
+            ),
+          ),
+          if (author != null) ...[
+            const SizedBox(height: ChapterSpacing.xs),
+            Text(
+              'by $author',
+              style: theme.textTheme.titleMedium?.copyWith(color: colors.ink),
+            ),
+          ],
+          const SizedBox(height: ChapterSpacing.md),
+          Wrap(
+            spacing: ChapterSpacing.sm,
+            runSpacing: ChapterSpacing.sm,
+            children: [
+              ChapterPill(
+                icon: Icons.collections_bookmark_outlined,
+                label:
+                    '${entries.length} ${entries.length == 1 ? 'book' : 'books'}',
+              ),
+              if (yearSpan != null)
+                ChapterPill(
+                  icon: Icons.calendar_today_outlined,
+                  label: yearSpan!,
+                ),
+              if (totalDuration != null)
+                ChapterPill(
+                  icon: Icons.headphones_rounded,
+                  label: '${formatHumanDuration(totalDuration!)} total',
+                ),
+              if (avgRating != null)
+                ChapterPill(label: '★ ${avgRating!.toStringAsFixed(1)} avg'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where the listener stands, and the one book to open next.
+class _SeriesProgressCard extends StatelessWidget {
+  const _SeriesProgressCard({
+    required this.currentBookId,
+    required this.entries,
+    required this.openedFromPlayer,
+  });
+
+  final String currentBookId;
+  final List<_SeriesEntry> entries;
+  final bool openedFromPlayer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final finished = entries.where((e) => e.isFinished).length;
+    final started = entries.any((e) => e.isFinished || e.hasStarted);
+
+    // The book being listened to, else the first unfinished one Prologue
+    // has; never the audiobook already open.
+    bool openable(_SeriesEntry e) =>
+        e.localBook != null && !e.isFinished && e.nextPart?.id != currentBookId;
+    _SeriesEntry? next;
+    for (final e in entries) {
+      if (openable(e) && e.hasStarted) {
+        next = e;
+        break;
+      }
+    }
+    if (next == null) {
+      for (final e in entries) {
+        if (openable(e)) {
+          next = e;
+          break;
+        }
+      }
+    }
+    final frontier = entries.indexWhere((e) => !e.isFinished);
+
+    void open(_SeriesEntry e) {
+      final target = e.nextPart;
+      if (target == null) return;
+      BookDetailScreen.open(
+        context,
+        bookId: target.id,
+        openedFromPlayer: openedFromPlayer,
+      );
+    }
+
+    Widget button(String label, _SeriesEntry e) => SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        onPressed: () => open(e),
+        icon: const Icon(Icons.headphones_rounded, size: 18),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+
+    // Nothing started: where the story begins.
+    if (!started) {
+      return ChapterCard(
+        key: const ValueKey('series-progress'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                if (metaParts.isNotEmpty)
-                  Text(
-                    metaParts.join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.inkMuted,
-                    ),
+                Expanded(
+                  child: Text(
+                    'Your progress',
+                    style: theme.textTheme.titleMedium,
                   ),
+                ),
                 Text(
-                  statusLabel,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: isThisBook
-                        ? colors.accent
-                        : local != null
-                        ? colors.inkMuted
-                        : colors.highlight,
+                  '0 of ${entries.length} finished',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.inkMuted,
                   ),
                 ),
               ],
             ),
-            trailing: local != null && !isThisBook
-                ? Icon(Icons.chevron_right_rounded, color: colors.inkMuted)
-                : null,
-            onTap: local != null && !isThisBook
-                ? () => BookDetailScreen.open(
-                    context,
-                    bookId: local.id,
-                    openedFromPlayer: openedFromPlayer,
-                  )
-                : null,
+            const SizedBox(height: ChapterSpacing.sm),
+            Text(
+              'Book 1 is where the story begins.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (next != null) ...[
+              const SizedBox(height: ChapterSpacing.md),
+              button('Start with ${next.title}', next),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final allDone = finished == entries.length;
+    return ChapterCard(
+      key: const ValueKey('series-progress'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Your progress',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              Text(
+                '$finished of ${entries.length} finished',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.inkMuted,
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: ChapterSpacing.sm),
+          _SeriesSegments(entries: entries, frontier: frontier),
+          if (allDone) ...[
+            const SizedBox(height: ChapterSpacing.md),
+            Text(
+              "You've finished every book in this series.",
+              style: theme.textTheme.bodyMedium,
+            ),
+          ] else if (next != null) ...[
+            const SizedBox(height: ChapterSpacing.md),
+            button(
+              next.hasStarted
+                  ? 'Keep listening to ${next.title}'
+                  : 'Continue with ${next.title}',
+              next,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A segment per book with its number beneath, as on Chapter's series page.
+/// A book split into audio parts is one segment, divided into them.
+class _SeriesSegments extends StatelessWidget {
+  const _SeriesSegments({required this.entries, required this.frontier});
+
+  final List<_SeriesEntry> entries;
+  final int frontier;
+
+  static const double _height = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 3.0;
+        final n = entries.length;
+        final width = (constraints.maxWidth - gap * (n - 1)) / n;
+        final showAll = width >= 16;
+        String label(int i) {
+          final pos = entries[i].position;
+          return pos == null ? '${i + 1}' : _SeriesTabBody._formatPos(pos);
+        }
+
+        return Column(
+          children: [
+            Row(
+              children: [
+                for (var i = 0; i < n; i++) ...[
+                  if (i > 0) const SizedBox(width: gap),
+                  Expanded(
+                    child: KeyedSubtree(
+                      key: ValueKey(
+                        'segment-${label(i)}-${entries[i].state.name}',
+                      ),
+                      child: entries[i].audioParts.length > 1
+                          ? Row(
+                              children: [
+                                for (
+                                  var p = 0;
+                                  p < entries[i].audioParts.length;
+                                  p++
+                                ) ...[
+                                  if (p > 0) const SizedBox(width: 1.5),
+                                  Expanded(
+                                    child: _segment(
+                                      scheme,
+                                      _partState(entries[i].audioParts[p]),
+                                      entries[i].audioParts[p].progress,
+                                      BorderRadius.horizontal(
+                                        left: Radius.circular(
+                                          p == 0 ? _height / 2 : 2,
+                                        ),
+                                        right: Radius.circular(
+                                          p == entries[i].audioParts.length - 1
+                                              ? _height / 2
+                                              : 2,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : _segment(
+                              scheme,
+                              entries[i].state,
+                              entries[i].progress,
+                              BorderRadius.circular(_height / 2),
+                            ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: ChapterSpacing.xs),
+            Row(
+              children: [
+                for (var i = 0; i < n; i++) ...[
+                  if (i > 0) const SizedBox(width: gap),
+                  Expanded(
+                    child: Text(
+                      showAll || i == 0 || i == n - 1 || i == frontier
+                          ? label(i)
+                          : '',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.visible,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: i == frontier ? FontWeight.w700 : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         );
       },
+    );
+  }
+
+  static _SeriesState _partState(Audiobook b) => b.isCompleted
+      ? _SeriesState.read
+      : b.hasStarted
+      ? _SeriesState.reading
+      : _SeriesState.inLibrary;
+
+  static Widget _segment(
+    ColorScheme scheme,
+    _SeriesState state,
+    double progress,
+    BorderRadius radius,
+  ) => switch (state) {
+    _SeriesState.read => Container(
+      height: _height,
+      decoration: BoxDecoration(color: scheme.primary, borderRadius: radius),
+    ),
+    _SeriesState.reading => ClipRRect(
+      borderRadius: radius,
+      child: Container(
+        height: _height,
+        color: scheme.tertiary.withValues(alpha: 0.3),
+        alignment: AlignmentDirectional.centerStart,
+        child: FractionallySizedBox(
+          widthFactor: progress.clamp(0.08, 1.0),
+          child: Container(color: scheme.tertiary),
+        ),
+      ),
+    ),
+    _SeriesState.inLibrary => Container(
+      height: _height,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: scheme.primary, width: 1.5),
+      ),
+    ),
+    _SeriesState.notInLibrary => Container(
+      height: _height,
+      decoration: BoxDecoration(
+        color: scheme.outlineVariant.withValues(alpha: 0.5),
+        borderRadius: radius,
+      ),
+    ),
+  };
+}
+
+class _SeriesBookCard extends StatelessWidget {
+  const _SeriesBookCard({
+    super.key,
+    required this.entry,
+    required this.currentBookId,
+    required this.library,
+    required this.openedFromPlayer,
+  });
+
+  final _SeriesEntry entry;
+  final String currentBookId;
+  final LibraryController library;
+  final bool openedFromPlayer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final isThisBook = entry.contains(currentBookId);
+    final parts = entry.audioParts;
+
+    final facts = <String>[
+      if (entry.year != null && entry.year! > 0) '${entry.year}',
+      if (entry.duration != null) formatHumanDuration(entry.duration!),
+      if (entry.rating != null && entry.rating! > 0)
+        '★ ${entry.rating!.toStringAsFixed(1)}',
+    ];
+    final muted = theme.textTheme.bodySmall?.copyWith(color: colors.inkMuted);
+
+    final target = isThisBook && parts.length == 1 ? null : entry.nextPart;
+    final canOpenChapter =
+        parts.isEmpty && entry.chapterBook != null && library.hasChapterApp;
+
+    final status = switch (entry.state) {
+      _SeriesState.read => 'Finished',
+      _SeriesState.reading when parts.isNotEmpty =>
+        '${(entry.progress * 100).round()}% listened',
+      _SeriesState.reading => 'Reading in Chapter',
+      _ => null,
+    };
+
+    return ChapterCard(
+      padding: const EdgeInsets.all(ChapterSpacing.md),
+      borderColor: isThisBook ? colors.accent.withValues(alpha: 0.45) : null,
+      onTap: target != null
+          ? () => BookDetailScreen.open(
+              context,
+              bookId: target.id,
+              openedFromPlayer: openedFromPlayer,
+            )
+          : canOpenChapter
+          ? () => library.openInChapter(entry.chapterBook!.workId)
+          : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _MarkedSeriesCover(entry: entry, width: 76),
+          const SizedBox(width: ChapterSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (entry.position != null)
+                  Text(
+                    'Book ${_SeriesTabBody._formatPos(entry.position!)}',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.highlight,
+                    ),
+                  ),
+                Text(
+                  entry.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
+                if (facts.isNotEmpty) Text(facts.join(' · '), style: muted),
+                // Binding 13 Part 1 and Part 2: one book in two files.
+                if (parts.length > 1)
+                  Text(
+                    '${parts.length} audiobook parts',
+                    key: ValueKey('series-audio-parts-${entry.title}'),
+                    style: muted,
+                  ),
+                // A Storm of Swords: one book, also sold in two volumes.
+                if (entry.publishedParts.length > 1)
+                  Text(
+                    'Published in ${entry.publishedParts.length} parts',
+                    key: ValueKey('series-published-parts-${entry.title}'),
+                    style: muted,
+                  ),
+                if (entry.description != null) ...[
+                  const SizedBox(height: ChapterSpacing.xs),
+                  Text(
+                    entry.description!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                if (isThisBook || status != null || parts.isEmpty) ...[
+                  const SizedBox(height: ChapterSpacing.sm),
+                  Wrap(
+                    spacing: ChapterSpacing.xs,
+                    runSpacing: ChapterSpacing.xs,
+                    children: [
+                      if (isThisBook)
+                        const ChapterPill(
+                          label: 'This audiobook',
+                          tone: ChapterPillTone.accent,
+                        ),
+                      if (status != null)
+                        ChapterPill(
+                          label: status,
+                          tone: ChapterPillTone.accent,
+                        ),
+                      if (parts.isEmpty)
+                        const ChapterPill(
+                          label: 'Not in Audiobooks',
+                          tone: ChapterPillTone.highlight,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (target != null)
+            Icon(Icons.chevron_right_rounded, color: colors.inkMuted)
+          else if (canOpenChapter)
+            Icon(Icons.open_in_new_rounded, size: 18, color: colors.inkMuted),
+        ],
+      ),
+    );
+  }
+}
+
+/// The cover with Chapter's status badge in its corner: a tick when
+/// finished, a book when being read, a bookmark when the audiobook is here.
+class _MarkedSeriesCover extends StatelessWidget {
+  const _MarkedSeriesCover({required this.entry, required this.width});
+
+  final _SeriesEntry entry;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cover = _SeriesCoverBox(entry: entry, width: width);
+    final (icon, color) = switch (entry.state) {
+      _SeriesState.read => (Icons.check_rounded, scheme.primary),
+      _SeriesState.reading => (Icons.auto_stories_rounded, scheme.tertiary),
+      _SeriesState.inLibrary => (Icons.bookmark_rounded, scheme.secondary),
+      _SeriesState.notInLibrary => (null, null),
+    };
+    if (icon == null) return cover;
+    final size = (width * 0.22).clamp(18.0, 26.0);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        cover,
+        PositionedDirectional(
+          top: 4,
+          start: 4,
+          child: ExcludeSemantics(
+            child: Container(
+              key: ValueKey('book-mark-${entry.state.name}'),
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(color: scheme.surface, width: 1.5),
+              ),
+              child: Icon(icon, size: size * 0.62, color: scheme.surface),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A book's cover at Chapter's 2:3 shape: the audiobook's own art when
+/// Prologue has it, else Chapter's catalogue cover.
+class _SeriesCoverBox extends StatelessWidget {
+  const _SeriesCoverBox({required this.entry, required this.width});
+
+  final _SeriesEntry entry;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.chapterColors;
+    final height = width * 1.5;
+    final local = entry.localBook;
+    if (local != null) {
+      return SizedBox(
+        width: width,
+        height: height,
+        child: Center(
+          child: BookCover(
+            book: local,
+            size: width,
+            maxWidth: width,
+            maxHeight: height,
+            borderRadius: ChapterRadius.cover,
+          ),
+        ),
+      );
+    }
+
+    final coverUrl = entry.coverUrl?.trim();
+    Widget fallback() => ColoredBox(
+      color: colors.surfaceMuted,
+      child: Center(
+        child: Icon(
+          Icons.menu_book_rounded,
+          size: width * 0.36,
+          color: colors.inkMuted,
+        ),
+      ),
+    );
+
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(ChapterRadius.cover),
+        boxShadow: ChapterShadows.cover,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: (coverUrl != null && coverUrl.isNotEmpty)
+          ? Image.network(
+              coverUrl,
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => fallback(),
+            )
+          : fallback(),
     );
   }
 }

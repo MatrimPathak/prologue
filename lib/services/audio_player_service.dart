@@ -26,6 +26,13 @@ abstract class AudiobookPlayerEngine {
     Future<void> Function(Duration target)? onSeekAbsolute,
   });
 
+  void configureBridgeCallbacks({
+    Future<void> Function(String mediaId, Map<String, dynamic>? extras)?
+    onPlayFromMediaId,
+    Future<dynamic> Function(String name, Map<String, dynamic>? extras)?
+    onBridgeCommand,
+  });
+
   void updateNotificationState({
     Audiobook? book,
     String? chapterTitle,
@@ -65,6 +72,10 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToPrevious;
   Future<void> Function()? onSkipToNext;
   Future<void> Function(Duration target)? onSeekAbsolute;
+  Future<void> Function(String mediaId, Map<String, dynamic>? extras)?
+  onPlayFromMediaId;
+  Future<dynamic> Function(String name, Map<String, dynamic>? extras)?
+  onBridgeCommand;
 
   bool _hasChapters = false;
   bool _chapterModeActive = false;
@@ -161,6 +172,7 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         (_chapterModeActive && _chapterDuration > Duration.zero)
         ? _chapterDuration
         : (_player.duration ?? book.effectiveDuration);
+    final totalDuration = _player.duration ?? book.effectiveDuration;
 
     mediaItem.add(
       MediaItem(
@@ -170,6 +182,21 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         album: book.displaySeries ?? book.displayTitle,
         duration: effectiveDuration,
         artUri: artUri,
+        extras: {
+          'bookId': book.id,
+          'workId': book.chapterMatch?.workId ?? '',
+          'bookTitle': book.displayTitle,
+          'bookAuthor': book.displayAuthor,
+          'bookDurationMs': totalDuration?.inMilliseconds ?? 0,
+          'bookPositionMs': _player.position.inMilliseconds,
+          'chapterIndex': _activeChapterIndex,
+          'chapterCount': _activeChapterCount,
+          'chapterTitle': chapterLabel ?? '',
+          'chapterStartMs': _chapterStart.inMilliseconds,
+          'chapterEndMs': _chapterEnd.inMilliseconds,
+          'chapterModeActive': _chapterModeActive,
+          'playbackSpeed': _player.speed,
+        },
       ),
     );
     _broadcastState();
@@ -293,6 +320,27 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         speed: _player.speed,
       ),
     );
+
+    final active = _activeBook;
+    if (active != null) {
+      final totalDur = _player.duration ?? active.effectiveDuration;
+      customEvent.add({
+        'event': 'prologue_state',
+        'bookId': active.id,
+        'workId': active.chapterMatch?.workId ?? '',
+        'bookTitle': active.displayTitle,
+        'bookAuthor': active.displayAuthor,
+        'bookPositionMs': _player.position.inMilliseconds,
+        'bookDurationMs': totalDur?.inMilliseconds ?? 0,
+        'chapterIndex': _activeChapterIndex,
+        'chapterCount': _activeChapterCount,
+        'chapterTitle': _activeChapterTitle ?? '',
+        'chapterStartMs': _chapterStart.inMilliseconds,
+        'chapterEndMs': _chapterEnd.inMilliseconds,
+        'playbackSpeed': _player.speed,
+        'isPlaying': playing,
+      });
+    }
   }
 
   @override
@@ -365,6 +413,16 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    if (onPlayFromMediaId != null) {
+      await onPlayFromMediaId!(mediaId, extras);
+    }
+  }
+
+  @override
   Future<dynamic> customAction(
     String name, [
     Map<String, dynamic>? extras,
@@ -374,6 +432,10 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         await skipToPrevious();
       case 'next_chapter':
         await skipToNext();
+      default:
+        if (onBridgeCommand != null) {
+          return onBridgeCommand!(name, extras);
+        }
     }
     return null;
   }
@@ -445,6 +507,17 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
     _handler.onSkipToPrevious = onSkipToPrevious;
     _handler.onSkipToNext = onSkipToNext;
     _handler.onSeekAbsolute = onSeekAbsolute;
+  }
+
+  @override
+  void configureBridgeCallbacks({
+    Future<void> Function(String mediaId, Map<String, dynamic>? extras)?
+    onPlayFromMediaId,
+    Future<dynamic> Function(String name, Map<String, dynamic>? extras)?
+    onBridgeCommand,
+  }) {
+    _handler.onPlayFromMediaId = onPlayFromMediaId;
+    _handler.onBridgeCommand = onBridgeCommand;
   }
 
   @override

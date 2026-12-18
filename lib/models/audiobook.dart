@@ -71,6 +71,13 @@ class ChapterBookDetails {
     this.audioDurationSec,
     this.pageCount,
     this.hasAudiobookCover = false,
+    this.audiobookEditionId,
+    this.partOfId,
+    this.partNumber,
+    this.partOfTitle,
+    this.activeReadThroughId,
+    this.audioProgressSec,
+    this.audioProgressRecordedAt,
   });
 
   final String workId;
@@ -90,6 +97,16 @@ class ChapterBookDetails {
   final int? audioDurationSec;
   final int? pageCount;
   final bool hasAudiobookCover;
+  final String? audiobookEditionId;
+
+  /// For a part of a book published in parts (A Storm of Swords: Steel and
+  /// Snow): the whole book's id in Chapter's catalogue, and which part.
+  final String? partOfId;
+  final int? partNumber;
+  final String? partOfTitle;
+  final String? activeReadThroughId;
+  final int? audioProgressSec;
+  final DateTime? audioProgressRecordedAt;
 
   String get authorsLabel => authors.join(', ');
 
@@ -121,6 +138,13 @@ class ChapterBookDetails {
     'audioDurationSec': audioDurationSec,
     'pageCount': pageCount,
     'hasAudiobookCover': hasAudiobookCover,
+    'audiobookEditionId': audiobookEditionId,
+    'partOfId': partOfId,
+    'partNumber': partNumber,
+    'partOfTitle': partOfTitle,
+    'activeReadThroughId': activeReadThroughId,
+    'audioProgressSec': audioProgressSec,
+    'audioProgressRecordedAt': audioProgressRecordedAt?.toIso8601String(),
   };
 
   factory ChapterBookDetails.fromJson(Map<String, dynamic> json) {
@@ -149,6 +173,15 @@ class ChapterBookDetails {
       hasAudiobookCover:
           (json['hasAudiobookCover'] as bool?) ??
           (audioDurationSec != null && audioDurationSec > 0),
+      audiobookEditionId: json['audiobookEditionId'] as String?,
+      partOfId: json['partOfId'] as String?,
+      partNumber: (json['partNumber'] as num?)?.toInt(),
+      partOfTitle: json['partOfTitle'] as String?,
+      activeReadThroughId: json['activeReadThroughId'] as String?,
+      audioProgressSec: (json['audioProgressSec'] as num?)?.toInt(),
+      audioProgressRecordedAt: json['audioProgressRecordedAt'] != null
+          ? DateTime.tryParse(json['audioProgressRecordedAt'] as String)
+          : null,
     );
   }
 }
@@ -303,6 +336,16 @@ class Audiobook {
   double? get displayRating => chapterMatch?.rating;
 
   String? get displayReadingStatus => chapterMatch?.readingStatus;
+
+  bool get isInProgress =>
+      !isCompleted && position > const Duration(seconds: 1);
+
+  /// Listened to at all: finished, a position past the start, or a chapter
+  /// marked finished. Books not started show no progress bar or percentage.
+  bool get hasStarted =>
+      isCompleted ||
+      position > const Duration(seconds: 1) ||
+      completedChapters.isNotEmpty;
 
   Duration? get effectiveDuration {
     if (duration != null && duration! > Duration.zero) return duration;

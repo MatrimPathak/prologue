@@ -82,6 +82,26 @@ abstract final class ChapterTheme {
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
         },
       ),
+      tabBarTheme: TabBarThemeData(
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.tab,
+        indicator: BoxDecoration(
+          color: c.accent,
+          borderRadius: BorderRadius.circular(ChapterRadius.pill),
+        ),
+        labelColor: c.onAccent,
+        unselectedLabelColor: c.inkMuted,
+        labelStyle: text.labelLarge,
+        unselectedLabelStyle: text.labelLarge,
+        splashBorderRadius: BorderRadius.circular(ChapterRadius.pill),
+        labelPadding: const EdgeInsets.symmetric(horizontal: ChapterSpacing.lg),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: c.accent,
+        foregroundColor: c.onAccent,
+        elevation: 2,
+        shape: const StadiumBorder(),
+      ),
       cardTheme: CardThemeData(
         color: brightness == Brightness.dark ? c.surface : c.surfaceRaised,
         surfaceTintColor: Colors.transparent,
@@ -184,6 +204,27 @@ abstract final class ChapterTheme {
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ChapterRadius.md),
           borderSide: BorderSide(color: c.error),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: c.paper,
+        indicatorColor: c.highlight,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 68,
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => text.labelMedium?.copyWith(
+            color: states.contains(WidgetState.selected)
+                ? c.highlight
+                : c.inkMuted,
+          ),
+        ),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? c.onHighlight
+                : c.inkMuted,
+          ),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
