@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -57,6 +59,8 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_updateAppBarTitle);
+    // A streamed book's chapters, ahead of the others still to be read.
+    unawaited(context.read<LibraryController>().readChaptersOf(widget.bookId));
   }
 
   @override
@@ -640,11 +644,17 @@ class _AboutTabBody extends StatelessWidget {
                   label: 'Chapters',
                   value: '${book.chapters.length} chapters',
                 ),
-              _DetailFactRow(
-                label: 'Format',
-                value:
-                    '${book.fileExtension.isEmpty ? 'Audio' : book.fileExtension} · ${formatFileSize(book.fileSizeBytes)}',
-              ),
+              if (book.isDrive && !book.isDownloaded)
+                const _DetailFactRow(
+                  label: 'Format',
+                  value: 'Streamed',
+                )
+              else
+                _DetailFactRow(
+                  label: 'Format',
+                  value:
+                      '${book.fileExtension.isEmpty ? 'Audio' : book.fileExtension} · ${formatFileSize(book.fileSizeBytes)}',
+                ),
               if (book.bitrate != null)
                 _DetailFactRow(
                   label: 'Bitrate',
@@ -655,11 +665,17 @@ class _AboutTabBody extends StatelessWidget {
                   label: 'Sample Rate',
                   value: '${book.sampleRate} Hz',
                 ),
-              _DetailFactRow(label: 'File Name', value: book.fileName),
-              _DetailFactRow(label: 'Folder Path', value: book.filePath),
+              if (!book.isDrive) ...[
+                _DetailFactRow(label: 'File Name', value: book.fileName),
+                _DetailFactRow(label: 'Folder Path', value: book.filePath),
+              ],
             ],
           ),
         ),
+        if (book.isDrive) ...[
+          const _SectionHeading('Listening offline'),
+          _DriveCard(book: book, library: library),
+        ],
         const _SectionHeading('Chapter Link'),
         ChapterCard(
           child: Column(
@@ -712,16 +728,19 @@ class _AboutTabBody extends StatelessWidget {
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
                         label: const Text('Open in Chapter'),
                       ),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          openChapterPickerDialog(context, library, book),
-                      icon: const Icon(Icons.swap_horiz_rounded),
-                      label: const Text('Change'),
-                    ),
-                    TextButton(
-                      onPressed: () => library.unlinkChapterBook(book.id),
-                      child: const Text('Unlink'),
-                    ),
+                    // A Drive book's link is set in Chapter's admin site.
+                    if (!book.isDrive) ...[
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            openChapterPickerDialog(context, library, book),
+                        icon: const Icon(Icons.swap_horiz_rounded),
+                        label: const Text('Change'),
+                      ),
+                      TextButton(
+                        onPressed: () => library.unlinkChapterBook(book.id),
+                        child: const Text('Unlink'),
+                      ),
+                    ],
                   ],
                 ),
               ] else ...[
@@ -849,6 +868,21 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
               ],
           ],
         ],
+      );
+    }
+
+    if (book.chapters.isEmpty && library.chaptersPending(book.id)) {
+      return const Padding(
+        padding: EdgeInsets.all(ChapterSpacing.xxl),
+        child: Column(
+          key: Key('book-detail-chapters-reading'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: ChapterSpacing.md),
+            Text('Getting chapters…'),
+          ],
+        ),
       );
     }
 
@@ -2130,6 +2164,106 @@ class _SeriesCoverBox extends StatelessWidget {
               errorBuilder: (_, _, _) => fallback(),
             )
           : fallback(),
+    );
+  }
+}
+
+/// A Drive book's source: streaming or saved on the phone, with a button to
+/// download it for offline listening or delete the saved copy.
+class _DriveCard extends StatelessWidget {
+  const _DriveCard({required this.book, required this.library});
+
+  final Audiobook book;
+  final LibraryController library;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.chapterColors;
+    final downloading = library.isDownloading(book.id);
+    final fraction = library.downloadProgress(book.id);
+    final (icon, title, body) = book.isDownloaded
+        ? (
+            Icons.download_done_rounded,
+            'Saved on this phone',
+            'Plays offline · ${formatFileSize(book.fileSizeBytes)}',
+          )
+        : downloading
+        ? (
+            Icons.downloading_rounded,
+            'Downloading…',
+            fraction == null
+                ? 'Starting'
+                : '${(fraction * 100).floor()}% · keeps streaming meanwhile',
+          )
+        : (
+            Icons.cloud_rounded,
+            'Streamed',
+            'Needs a connection while listening. Download it to listen offline.',
+          );
+    return ChapterCard(
+      key: const Key('book-detail-drive-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: colors.accent),
+              const SizedBox(width: ChapterSpacing.sm),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: ChapterSpacing.xs),
+          Text(
+            body,
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.inkMuted),
+          ),
+          if (downloading) ...[
+            const SizedBox(height: ChapterSpacing.sm),
+            LinearProgressIndicator(value: fraction),
+          ],
+          if (!downloading &&
+              library.downloadError != null &&
+              !book.isDownloaded)
+            Padding(
+              padding: const EdgeInsets.only(top: ChapterSpacing.sm),
+              child: Text(
+                library.downloadError!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          const SizedBox(height: ChapterSpacing.sm),
+          if (book.isDownloaded)
+            OutlinedButton.icon(
+              key: const Key('drive-remove-download'),
+              onPressed: () => library.removeDownload(book.id),
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('Remove download'),
+            )
+          else if (downloading)
+            TextButton(
+              key: const Key('drive-cancel-download'),
+              onPressed: () => library.cancelDownload(book.id),
+              child: const Text('Cancel'),
+            )
+          else
+            FilledButton.tonalIcon(
+              key: const Key('drive-download'),
+              onPressed: () => library.downloadBook(book.id),
+              icon: const Icon(Icons.download_rounded),
+              label: const Text('Download for offline'),
+            ),
+        ],
+      ),
     );
   }
 }

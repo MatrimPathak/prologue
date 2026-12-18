@@ -730,6 +730,17 @@ class ChapterBookRecordBuilder {
         }
       }
     }
+    // The audio to stream: the chosen audio edition's Drive files, else the
+    // first audio edition that has some.
+    var driveFileIds = _driveFileIdsOf(audioCatalogEdition);
+    if (driveFileIds.isEmpty && rawEditions is List) {
+      for (final rawEd in rawEditions) {
+        if (rawEd is Map && isAudiobookFormat(rawEd['format'])) {
+          driveFileIds = _driveFileIdsOf(rawEd);
+          if (driveFileIds.isNotEmpty) break;
+        }
+      }
+    }
 
     final title =
         _nonEmptyString(audioCatalogEdition?['title']) ??
@@ -843,7 +854,20 @@ class ChapterBookRecordBuilder {
       activeReadThroughId: _nonEmptyString(libraryData?['activeReadThroughId']),
       audioProgressSec: latestAudioProgress?.sec,
       audioProgressRecordedAt: latestAudioProgress?.recordedAt,
+      driveFileIds: driveFileIds,
     );
+  }
+
+  /// An edition's `driveFileIds`, in order, without blanks or repeats.
+  static List<String> _driveFileIdsOf(Map? edition) {
+    final raw = edition?['driveFileIds'];
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final v in raw) {
+      final id = v is String ? v.trim() : '';
+      if (id.isNotEmpty && !out.contains(id)) out.add(id);
+    }
+    return out;
   }
 }
 

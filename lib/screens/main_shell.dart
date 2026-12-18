@@ -113,7 +113,10 @@ class _MainShellState extends State<MainShell> {
         body: IndexedStack(
           index: _selectedIndex,
           children: [
-            HomeScreen(onOpenSearch: () => SearchScreen.open(context)),
+            HomeScreen(
+              onOpenSearch: () => SearchScreen.open(context),
+              onOpenSettings: () => setState(() => _selectedIndex = 2),
+            ),
             LibraryScreen(
               onOpenSearch: () => SearchScreen.open(context),
               onOpenSettings: () => setState(() => _selectedIndex = 2),

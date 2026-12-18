@@ -78,6 +78,7 @@ class ChapterBookDetails {
     this.activeReadThroughId,
     this.audioProgressSec,
     this.audioProgressRecordedAt,
+    this.driveFileIds = const [],
   });
 
   final String workId;
@@ -107,6 +108,10 @@ class ChapterBookDetails {
   final String? activeReadThroughId;
   final int? audioProgressSec;
   final DateTime? audioProgressRecordedAt;
+
+  /// Google Drive file ids of the audiobook edition's audio, in playing
+  /// order, set in Chapter's admin site. Prologue streams them.
+  final List<String> driveFileIds;
 
   String get authorsLabel => authors.join(', ');
 
@@ -145,6 +150,7 @@ class ChapterBookDetails {
     'activeReadThroughId': activeReadThroughId,
     'audioProgressSec': audioProgressSec,
     'audioProgressRecordedAt': audioProgressRecordedAt?.toIso8601String(),
+    'driveFileIds': driveFileIds,
   };
 
   factory ChapterBookDetails.fromJson(Map<String, dynamic> json) {
@@ -182,6 +188,9 @@ class ChapterBookDetails {
       audioProgressRecordedAt: json['audioProgressRecordedAt'] != null
           ? DateTime.tryParse(json['audioProgressRecordedAt'] as String)
           : null,
+      driveFileIds: ((json['driveFileIds'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }
@@ -214,9 +223,13 @@ class Audiobook {
     this.completedChapters = const [],
     this.bookmarks = const [],
     this.hasEmbeddedTitle = false,
+    this.driveFileId,
   });
 
   final String id;
+
+  /// A local file's path. For a Drive book ([driveFileId] set): its
+  /// downloaded copy, or empty while it is only streamed.
   final String filePath;
   final String fileName;
   final int fileSizeBytes;
@@ -247,6 +260,15 @@ class Audiobook {
   final List<int> completedChapters;
   final List<AudiobookBookmark> bookmarks;
   final bool hasEmbeddedTitle;
+
+  /// Set for a book streamed from Google Drive (linked in Chapter's admin
+  /// site) rather than found in the Audiobooks folder.
+  final String? driveFileId;
+
+  bool get isDrive => driveFileId != null;
+
+  /// A Drive book saved on the phone for offline listening.
+  bool get isDownloaded => isDrive && filePath.isNotEmpty;
 
   String get displayTitle {
     if (chapterMatch != null && chapterMatch!.title.trim().isNotEmpty) {
@@ -468,6 +490,7 @@ class Audiobook {
     List<int>? completedChapters,
     List<AudiobookBookmark>? bookmarks,
     bool? hasEmbeddedTitle,
+    String? driveFileId,
   }) {
     return Audiobook(
       id: id ?? this.id,
@@ -500,6 +523,7 @@ class Audiobook {
       completedChapters: completedChapters ?? this.completedChapters,
       bookmarks: bookmarks ?? this.bookmarks,
       hasEmbeddedTitle: hasEmbeddedTitle ?? this.hasEmbeddedTitle,
+      driveFileId: driveFileId ?? this.driveFileId,
     );
   }
 
@@ -530,6 +554,7 @@ class Audiobook {
     'completedChapters': completedChapters,
     'bookmarks': bookmarks.map((b) => b.toJson()).toList(),
     'hasEmbeddedTitle': hasEmbeddedTitle,
+    'driveFileId': driveFileId,
   };
 
   factory Audiobook.fromJson(Map<String, dynamic> json) => Audiobook(
@@ -580,6 +605,7 @@ class Audiobook {
         )
         .toList(),
     hasEmbeddedTitle: (json['hasEmbeddedTitle'] as bool?) ?? false,
+    driveFileId: json['driveFileId'] as String?,
   );
 
   static String encodeList(List<Audiobook> books) =>

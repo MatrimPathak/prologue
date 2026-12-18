@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:prologue/models/audiobook.dart';
 import 'package:prologue/services/chapter_extractor.dart';
 import 'package:prologue/services/chapter_sync_service.dart';
+import 'package:prologue/services/drive_audio_service.dart';
 import 'package:prologue/services/library_scanner_service.dart';
 import 'package:prologue/services/metadata_service.dart';
 import 'package:prologue/utils/duration_format.dart';
@@ -449,6 +450,41 @@ Uint8List _buildSyntheticMatroskaWithChapters(List<(int, String)> chapters) {
   final segment = ebmlEl(0x18538067, chaptersEl);
   final ebmlHeader = ebmlEl(0x1A45DFA3, []);
   return Uint8List.fromList([...ebmlHeader, ...segment]);
+}
+
+class _RealHttp extends HttpOverrides {}
+
+/// Serves [body] answering only range requests, as Drive does, and counts
+/// the bytes it sends.
+Future<(HttpServer, List<int>)> _rangeServer(
+  Uint8List body, {
+  bool ranges = true,
+}) async {
+  final sent = <int>[0];
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((req) {
+    final m = RegExp(r'bytes=(\d+)-(\d+)')
+        .firstMatch(req.headers.value(HttpHeaders.rangeHeader) ?? '');
+    if (m == null || !ranges) {
+      req.response
+        ..statusCode = HttpStatus.ok
+        ..add(body)
+        ..close();
+      return;
+    }
+    final start = int.parse(m.group(1)!);
+    final end = (int.parse(m.group(2)!) + 1).clamp(0, body.length);
+    sent[0] += end - start;
+    req.response
+      ..statusCode = HttpStatus.partialContent
+      ..headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-${end - 1}/${body.length}',
+      )
+      ..add(body.sublist(start, end))
+      ..close();
+  });
+  return (server, sent);
 }
 
 void main() {
@@ -1035,6 +1071,62 @@ void main() {
         '1h 5m',
       );
       expect(formatChapterDuration(Duration.zero), '0s');
+    });
+  });
+
+  group('chapters read in ranges', () {
+    final m4b = _buildSyntheticM4bWithQuickTimeChap([
+      (0, 'Opening Credits'),
+      (17321, 'Chapter 1'),
+      (1258125, 'Part I - Chapter 2'),
+    ]);
+    HttpClient client() =>
+        HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
+
+    test('match the file\'s, across small blocks', () async {
+      final (server, _) = await _rangeServer(m4b);
+      addTearDown(() => server.close(force: true));
+      final http = client();
+      addTearDown(() => http.close(force: true));
+      final chapters = await ChapterExtractor.extractChaptersFrom(
+        HttpRangeSource(
+          http,
+          Uri.http('127.0.0.1:${server.port}', '/f'),
+          blockSize: 64,
+        ),
+      );
+      expect(chapters.map((c) => c.title), [
+        'Opening Credits',
+        'Chapter 1',
+        'Part I - Chapter 2',
+      ]);
+    });
+
+    test('through DriveDownloadService.readChapters', () async {
+      final (server, sent) = await _rangeServer(m4b);
+      addTearDown(() => server.close(force: true));
+      final service = DriveDownloadService(
+        baseDirProvider: () async => Directory.systemTemp,
+        clientFactory: client,
+        uriFor: (id) => Uri.http('127.0.0.1:${server.port}', '/$id'),
+      );
+      final chapters = await service.readChapters('x');
+      expect(chapters, hasLength(3));
+      expect(sent[0], greaterThan(0));
+    });
+
+    test('refuse a server that ignores ranges', () async {
+      // A plain answer would be the whole book: never read as a range.
+      final (server, _) = await _rangeServer(m4b, ranges: false);
+      addTearDown(() => server.close(force: true));
+      final http = client();
+      addTearDown(() => http.close(force: true));
+      final source = HttpRangeSource(
+        http,
+        Uri.http('127.0.0.1:${server.port}', '/f'),
+      );
+      await expectLater(source.length(), throwsA(isA<HttpException>()));
+      expect(await ChapterExtractor.extractChaptersFrom(source), isEmpty);
     });
   });
 }

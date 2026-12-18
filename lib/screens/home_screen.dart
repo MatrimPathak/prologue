@@ -1,11 +1,9 @@
 import '../models/audio_parts.dart';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/audiobook.dart';
-import '../services/library_scanner_service.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
 import '../theme/chapter_theme.dart';
@@ -14,6 +12,7 @@ import '../theme/chapter_typography.dart';
 import '../theme/cover_palette.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/chapter_components.dart';
+import '../widgets/library_empty_state.dart';
 import 'book_detail_screen.dart';
 import 'player_screen.dart';
 
@@ -21,9 +20,16 @@ import 'player_screen.dart';
 /// Continue Listening hero card with blurred cover backdrop, Also Listening,
 /// Continue Your Series, and library listening stats.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.onOpenSearch});
+  const HomeScreen({
+    super.key,
+    required this.onOpenSearch,
+    this.onOpenSettings,
+  });
 
   final VoidCallback onOpenSearch;
+
+  /// Opens Settings, where Chapter is connected.
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -240,35 +246,9 @@ class HomeScreen extends StatelessWidget {
               else if (allBooks.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: ChapterEmptyState(
-                    icon: Icons.headphones_outlined,
-                    title: 'Your audiobook shelf is empty',
-                    body: 'Choose your Audiobooks folder to scan .m4b, .opus, .mp3, and other local books.',
-                    actionLabel: library.isScanning
-                        ? 'Scanning...'
-                        : 'Scan Audiobooks',
-                    onAction: library.isScanning
-                        ? null
-                        : () => library.scanLibrary(requestPermission: true),
-                    extraActions: [
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final pickedUri = await FilePicker.pickDirectory(
-                            dialogTitle: 'Select Audiobooks Folder',
-                          );
-                          final picked =
-                              LibraryScannerService.pathFromPickedUri(
-                                pickedUri,
-                              );
-                          if (picked != null && picked.isNotEmpty) {
-                            await library.setAudiobooksFolder(picked);
-                            await library.scanLibrary(requestPermission: true);
-                          }
-                        },
-                        icon: const Icon(Icons.folder_open_rounded),
-                        label: const Text('Choose Folder'),
-                      ),
-                    ],
+                  child: LibraryEmptyState(
+                    library: library,
+                    onOpenSettings: onOpenSettings ?? () {},
                   ),
                 )
               else

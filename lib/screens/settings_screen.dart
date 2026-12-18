@@ -1,9 +1,7 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/app_settings.dart';
-import '../services/library_scanner_service.dart';
 import '../state/library_controller.dart';
 import '../theme/chapter_theme.dart';
 import '../theme/chapter_tokens.dart';
@@ -19,26 +17,15 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late TextEditingController _hostController;
-
   @override
   void initState() {
     super.initState();
     final library = context.read<LibraryController>();
-    _hostController = TextEditingController(
-      text: library.settings.chapterEmulatorHost,
-    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         library.refreshChapterAppAvailability();
       }
     });
-  }
-
-  @override
-  void dispose() {
-    _hostController.dispose();
-    super.dispose();
   }
 
   @override
@@ -53,8 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final finishedCount = library.countForFilter(LibraryFilter.completed);
 
     final email = library.chapterSession?.email ?? settings.chapterUserEmail;
-    final hasChapterSession =
-        library.chapterSession != null || settings.chapterUserId != null;
+    final hasChapterSession = library.chapterSession != null;
     final initial = (email != null && email.isNotEmpty)
         ? email[0].toUpperCase()
         : 'P';
@@ -104,7 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : Icons.headphones_rounded,
                   label: hasChapterSession
                       ? '${library.matchedChapterCount} linked to Chapter'
-                      : '${library.allBooks.length} local audiobooks',
+                      : 'Not signed in to Chapter',
                 ),
               ],
             ),
@@ -173,7 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const SizedBox(height: ChapterSpacing.xl),
-          const _SectionHeader('CHAPTER APP'),
+          const _SectionHeader('CHAPTER ACCOUNT'),
           _SettingsGroup(
             children: [
               Padding(
@@ -182,182 +168,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Pull book descriptions, series info, genres, ratings, and cover art from your Chapter app library.',
+                      'Sign in with your Chapter account to get your audiobooks and keep your listening progress in Chapter.',
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.inkMuted,
                       ),
                     ),
                     const SizedBox(height: ChapterSpacing.md),
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<ChapterConnectionMode>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: ChapterConnectionMode.disabled,
-                            label: Text('Off'),
-                          ),
-                          ButtonSegment(
-                            value: ChapterConnectionMode.devEmulator,
-                            label: Text('Emulator'),
-                          ),
-                          ButtonSegment(
-                            value: ChapterConnectionMode.production,
-                            label: Text('Cloud'),
-                          ),
-                        ],
-                        selected: {settings.chapterMode},
-                        onSelectionChanged: (selection) async {
-                          await library.updateSettings(
-                            settings.copyWith(chapterMode: selection.first),
-                          );
-                        },
-                      ),
-                    ),
-                    if (settings.chapterMode ==
-                        ChapterConnectionMode.devEmulator) ...[
-                      const SizedBox(height: ChapterSpacing.md),
-                      TextField(
-                        controller: _hostController,
-                        decoration: const InputDecoration(
-                          labelText: 'Firebase Emulator Host',
-                          helperText: 'Use 10.0.2.2 for Android Emulator, or your Mac LAN IP on a physical phone',
+                    if (hasChapterSession) ...[
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.verified_user_outlined,
+                          color: colors.accent,
                         ),
-                        onSubmitted: (value) => library.updateSettings(
-                          settings.copyWith(chapterEmulatorHost: value.trim()),
+                        title: Text(email ?? 'Signed in'),
+                        subtitle: Text(
+                          '${library.chapterBooks.length} Chapter books • ${library.matchedChapterCount} matched',
+                        ),
+                        trailing: TextButton(
+                          onPressed: library.signOutChapter,
+                          child: const Text('Sign out'),
                         ),
                       ),
                       const SizedBox(height: ChapterSpacing.sm),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () => library.updateSettings(
-                            settings.copyWith(
-                              chapterEmulatorHost: _hostController.text.trim(),
-                            ),
-                          ),
-                          child: const Text('Save Host'),
-                        ),
-                      ),
-                    ],
-                    if (settings.chapterMode ==
-                            ChapterConnectionMode.disabled &&
-                        library.hasChapterApp) ...[
-                      const SizedBox(height: ChapterSpacing.md),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: library.isSyncingChapter
-                              ? null
-                              : library.connectWithChapter,
-                          icon: const Icon(Icons.link_rounded),
-                          label: const Text('Connect with Chapter'),
-                        ),
-                      ),
-                    ],
-                    if (settings.chapterMode !=
-                        ChapterConnectionMode.disabled) ...[
-                      const SizedBox(height: ChapterSpacing.md),
-                      if (hasChapterSession) ...[
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                            Icons.verified_user_outlined,
-                            color: colors.accent,
-                          ),
-                          title: Text(email ?? 'Signed in'),
-                          subtitle: Text(
-                            '${library.chapterBooks.length} Chapter books • ${library.matchedChapterCount} matched',
-                          ),
-                          trailing: TextButton(
-                            onPressed: library.signOutChapter,
-                            child: const Text('Sign out'),
-                          ),
-                        ),
-                        const SizedBox(height: ChapterSpacing.sm),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: library.isSyncingChapter
-                                    ? null
-                                    : () async {
-                                        await library.syncWithChapter();
-                                        if (!context.mounted) return;
-                                        if (library.chapterError == null) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Synced ${library.chapterBooks.length} Chapter books (${library.matchedChapterCount} matched)',
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                icon: const Icon(Icons.sync_rounded),
-                                label: Text(
-                                  library.isSyncingChapter
-                                      ? 'Syncing...'
-                                      : 'Sync Books',
-                                ),
-                              ),
-                            ),
-                            if (library.chapterBooks.isNotEmpty) ...[
-                              const SizedBox(width: ChapterSpacing.sm),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    _showChapterBooksPreview(context, library),
-                                child: const Text('Browse'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ] else ...[
-                        if (library.hasChapterApp) ...[
-                          SizedBox(
-                            width: double.infinity,
+                      Row(
+                        children: [
+                          Expanded(
                             child: FilledButton.icon(
                               onPressed: library.isSyncingChapter
                                   ? null
-                                  : library.connectWithChapter,
-                              icon: const Icon(Icons.link_rounded),
-                              label: const Text('Connect with Chapter'),
+                                  : () async {
+                                      await library.syncWithChapter();
+                                      if (!context.mounted) return;
+                                      if (library.chapterError == null) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Synced ${library.chapterBooks.length} Chapter books (${library.matchedChapterCount} matched)',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                              icon: const Icon(Icons.sync_rounded),
+                              label: Text(
+                                library.isSyncingChapter
+                                    ? 'Syncing...'
+                                    : 'Sync Books',
+                              ),
                             ),
                           ),
-                          const SizedBox(height: ChapterSpacing.sm),
+                          if (library.chapterBooks.isNotEmpty) ...[
+                            const SizedBox(width: ChapterSpacing.sm),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  _showChapterBooksPreview(context, library),
+                              child: const Text('Browse'),
+                            ),
+                          ],
                         ],
+                      ),
+                    ] else ...[
+                      if (library.hasChapterApp) ...[
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton.icon(
+                          child: FilledButton.icon(
                             onPressed: library.isSyncingChapter
                                 ? null
-                                : () async {
-                                    await library.updateSettings(
-                                      settings.copyWith(
-                                        chapterEmulatorHost: _hostController
-                                            .text
-                                            .trim(),
-                                      ),
-                                    );
-                                    if (settings.chapterMode ==
-                                        ChapterConnectionMode.devEmulator) {
-                                      await library.signInChapterEmulator();
-                                    } else {
-                                      await library.signInChapterGoogle();
-                                    }
-                                  },
-                            icon: const Icon(Icons.login_rounded),
-                            label: Text(
-                              settings.chapterMode ==
-                                      ChapterConnectionMode.devEmulator
-                                  ? 'Connect Chapter Test Reader'
-                                  : 'Sign in with Google',
-                            ),
+                                : library.connectWithChapter,
+                            icon: const Icon(Icons.link_rounded),
+                            label: const Text('Connect with Chapter'),
                           ),
                         ),
+                        const SizedBox(height: ChapterSpacing.sm),
                       ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          key: const Key('settings-chapter-google'),
+                          onPressed: library.isSyncingChapter
+                              ? null
+                              : library.signInChapterGoogle,
+                          icon: const Icon(Icons.login_rounded),
+                          label: const Text('Sign in with Google'),
+                        ),
+                      ),
                     ],
                     if (library.chapterError != null) ...[
                       const SizedBox(height: ChapterSpacing.md),
@@ -399,66 +296,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: ChapterSpacing.xl),
-          const _SectionHeader('LOCAL LIBRARY'),
-          _SettingsGroup(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: const Text('Audiobooks Folder'),
-                subtitle: Text(
-                  settings.audiobooksFolderPath ?? 'Default /Audiobooks',
-                ),
-                trailing: FilledButton.tonal(
-                  onPressed: () => _pickFolder(context, library),
-                  child: const Text('Choose'),
-                ),
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.account_tree_outlined),
-                title: const Text('Include subfolders'),
-                subtitle: const Text(
-                  'Every audio file is still treated as its own audiobook',
-                ),
-                value: settings.includeSubfolders,
-                onChanged: (value) async {
-                  await library.updateSettings(
-                    settings.copyWith(includeSubfolders: value),
-                  );
-                  await library.scanLibrary(requestPermission: true);
-                },
-              ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(ChapterSpacing.md),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: library.resetToDefaultFolder,
-                        icon: const Icon(Icons.restore_rounded),
-                        label: const Text('Reset Default'),
-                      ),
-                    ),
-                    const SizedBox(width: ChapterSpacing.sm),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: library.isScanning
-                            ? null
-                            : () =>
-                                  library.scanLibrary(requestPermission: true),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: Text(
-                          library.isScanning ? 'Scanning...' : 'Scan Now',
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -559,19 +396,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-  }
-
-  Future<void> _pickFolder(
-    BuildContext context,
-    LibraryController library,
-  ) async {
-    final selectedUri = await FilePicker.pickDirectory(
-      dialogTitle: 'Select your audiobooks folder',
-    );
-    final selected = LibraryScannerService.pathFromPickedUri(selectedUri);
-    if (selected != null && selected.isNotEmpty) {
-      await library.setAudiobooksFolder(selected);
-    }
   }
 
   Future<void> _showChapterBooksPreview(

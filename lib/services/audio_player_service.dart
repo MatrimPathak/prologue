@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/audiobook.dart';
+import 'drive_audio_service.dart';
 
 abstract class AudiobookPlayerEngine {
   Stream<Duration> get positionStream;
@@ -580,7 +581,7 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
     );
 
     await _player.setAudioSource(
-      AudioSource.file(book.filePath),
+      audioSourceFor(book),
       initialPosition: initialPosition > Duration.zero
           ? initialPosition
           : Duration.zero,
@@ -606,4 +607,13 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
       await _handler.dispose();
     }
   }
+}
+
+/// Where [book] plays from: its file, or for a Drive book not downloaded,
+/// a stream from Google Drive.
+AudioSource audioSourceFor(Audiobook book) {
+  if (book.isDrive && !book.isDownloaded) {
+    return AudioSource.uri(driveStreamUri(book.driveFileId!));
+  }
+  return AudioSource.file(book.filePath);
 }

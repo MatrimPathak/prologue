@@ -58,9 +58,29 @@ class ChapterExtractor {
   static Future<List<AudiobookChapter>> extractChapters(File file) async {
     if (!file.existsSync()) return const [];
 
-    RandomAccessFile? raf;
+    FileByteSource? source;
+    var chapters = const <AudiobookChapter>[];
     try {
-      raf = await file.open(mode: FileMode.read);
+      source = await FileByteSource.open(file);
+      chapters = await extractChaptersFrom(source);
+    } catch (_) {
+      // Fall through to sidecar check.
+    } finally {
+      await source?.close();
+    }
+    if (chapters.isNotEmpty) return chapters;
+
+    final cueChapters = await _extractSidecarCueChapters(file);
+    return _normalizeChapters(cueChapters);
+  }
+
+  /// The chapters embedded in the audio [source] reads, such as a file on
+  /// the phone or one on Google Drive read in ranges. Empty when it has none
+  /// or can't be read; a sidecar `.cue` file isn't looked for.
+  static Future<List<AudiobookChapter>> extractChaptersFrom(
+    ByteSource raf,
+  ) async {
+    try {
       final length = await raf.length();
       if (length < 12) return const [];
 
@@ -82,18 +102,10 @@ class ChapterExtractor {
           header[3] == 0xA3) {
         chapters = await _extractMatroskaChapters(raf, length);
       }
-
-      if (chapters.isNotEmpty) {
-        return _normalizeChapters(chapters);
-      }
+      return _normalizeChapters(chapters);
     } catch (_) {
-      // Fall through to sidecar check.
-    } finally {
-      await raf?.close();
+      return const [];
     }
-
-    final cueChapters = await _extractSidecarCueChapters(file);
-    return _normalizeChapters(cueChapters);
   }
 
   /// Extracts full OGG/Opus metadata when `audio_metadata_reader` fails.
@@ -102,9 +114,9 @@ class ChapterExtractor {
     bool fetchImage = true,
   }) async {
     if (!file.existsSync()) return null;
-    RandomAccessFile? raf;
+    FileByteSource? raf;
     try {
-      raf = await file.open(mode: FileMode.read);
+      raf = await FileByteSource.open(file);
       final length = await raf.length();
       if (length < 28) return null;
 
@@ -208,7 +220,7 @@ class ChapterExtractor {
   // ---------------------------------------------------------------------------
 
   static Future<List<AudiobookChapter>> _extractMp4Chapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
   ) async {
     int pos = 0;
@@ -224,7 +236,7 @@ class ChapterExtractor {
   }
 
   static Future<List<AudiobookChapter>> _parseMoovChapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int moovStart,
     int moovEnd,
     int fileLength,
@@ -304,7 +316,7 @@ class ChapterExtractor {
   }
 
   static Future<List<AudiobookChapter>> _parseUdtaForChpl(
-    RandomAccessFile raf,
+    ByteSource raf,
     int start,
     int end,
   ) async {
@@ -331,7 +343,7 @@ class ChapterExtractor {
   }
 
   static Future<int> _resolveMp4MetaChildrenStart(
-    RandomAccessFile raf,
+    ByteSource raf,
     int start,
     int end,
   ) async {
@@ -389,7 +401,7 @@ class ChapterExtractor {
   }
 
   static Future<_Mp4TrackData?> _parseMp4Track(
-    RandomAccessFile raf,
+    ByteSource raf,
     int start,
     int end,
   ) async {
@@ -485,7 +497,7 @@ class ChapterExtractor {
   }
 
   static Future<void> _parseMp4Mdia(
-    RandomAccessFile raf,
+    ByteSource raf,
     int start,
     int end,
     _Mp4TrackData track,
@@ -525,7 +537,7 @@ class ChapterExtractor {
   }
 
   static Future<void> _parseMp4Minf(
-    RandomAccessFile raf,
+    ByteSource raf,
     int start,
     int end,
     _Mp4TrackData track,
@@ -575,7 +587,7 @@ class ChapterExtractor {
   }
 
   static Future<List<AudiobookChapter>> _readMp4TrackChapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
     _Mp4TrackData track,
     int mvhdTimescale,
@@ -775,7 +787,7 @@ class ChapterExtractor {
   }
 
   static Future<_Mp4BoxHeader?> _readMp4BoxHeader(
-    RandomAccessFile raf,
+    ByteSource raf,
     int pos,
     int limit,
   ) async {
@@ -809,7 +821,7 @@ class ChapterExtractor {
   // ---------------------------------------------------------------------------
 
   static Future<List<AudiobookChapter>> _extractOggChapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
   ) async {
     final parsed = await _readOggHeaderAndComments(
@@ -821,7 +833,7 @@ class ChapterExtractor {
   }
 
   static Future<_OggParsedData?> _readOggHeaderAndComments(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength, {
     required bool includeCover,
   }) async {
@@ -937,7 +949,7 @@ class ChapterExtractor {
   }
 
   static Future<int?> _findLastOggGranule(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
     int targetSerial,
   ) async {
@@ -975,7 +987,7 @@ class ChapterExtractor {
   }
 
   static Future<_OggPage?> _readOggPage(
-    RandomAccessFile raf,
+    ByteSource raf,
     int pos,
     int fileLength,
   ) async {
@@ -1059,7 +1071,7 @@ class ChapterExtractor {
   // ---------------------------------------------------------------------------
 
   static Future<List<AudiobookChapter>> _extractFlacChapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
   ) async {
     var pos = 4;
@@ -1312,7 +1324,7 @@ class ChapterExtractor {
   // ---------------------------------------------------------------------------
 
   static Future<List<AudiobookChapter>> _extractId3Chapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
   ) async {
     if (fileLength < 10) return const [];
@@ -1530,7 +1542,7 @@ class ChapterExtractor {
   static const int _ebmlChapString = 0x85;
 
   static Future<List<AudiobookChapter>> _extractMatroskaChapters(
-    RandomAccessFile raf,
+    ByteSource raf,
     int fileLength,
   ) async {
     final ebml = await _readEbmlHeaderRaf(raf, 0, fileLength);
@@ -1631,7 +1643,7 @@ class ChapterExtractor {
   }
 
   static Future<_EbmlHeader?> _readEbmlHeaderRaf(
-    RandomAccessFile raf,
+    ByteSource raf,
     int pos,
     int limit,
   ) async {
@@ -1786,13 +1798,12 @@ class ChapterExtractor {
   // ---------------------------------------------------------------------------
 
   static Future<Uint8List> _readAt(
-    RandomAccessFile raf,
+    ByteSource raf,
     int offset,
     int length,
   ) async {
     if (length <= 0) return Uint8List(0);
-    await raf.setPosition(offset);
-    return raf.read(length);
+    return raf.read(offset, length);
   }
 
   static String _ascii(Uint8List bytes, int offset, int length) {
@@ -1993,4 +2004,34 @@ class _EbmlHeader {
   final int id;
   final int dataStart;
   final int end;
+}
+
+/// Bytes the chapter reader reads, by position: a file, or a file elsewhere
+/// read in ranges.
+abstract class ByteSource {
+  Future<int> length();
+
+  /// Up to [length] bytes from [offset]; fewer at the end.
+  Future<Uint8List> read(int offset, int length);
+}
+
+/// A file on the phone, as a [ByteSource].
+class FileByteSource implements ByteSource {
+  FileByteSource._(this._raf);
+
+  static Future<FileByteSource> open(File file) async =>
+      FileByteSource._(await file.open(mode: FileMode.read));
+
+  final RandomAccessFile _raf;
+
+  @override
+  Future<int> length() => _raf.length();
+
+  @override
+  Future<Uint8List> read(int offset, int length) async {
+    await _raf.setPosition(offset);
+    return _raf.read(length);
+  }
+
+  Future<void> close() => _raf.close();
 }
