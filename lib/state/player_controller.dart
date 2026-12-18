@@ -9,7 +9,11 @@ import '../services/audio_player_service.dart';
 import 'library_controller.dart';
 
 class PlayerController extends ChangeNotifier {
-  PlayerController({required this._engine, required this._library}) {
+  PlayerController({
+    required this._engine,
+    required this._library,
+    @visibleForTesting DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now {
     _engine.configureNotificationCallbacks(
       onRewind: () => skipBackward(),
       onFastForward: () => skipForward(),
@@ -27,6 +31,9 @@ class PlayerController extends ChangeNotifier {
 
   final AudiobookPlayerEngine _engine;
   final LibraryController _library;
+
+  /// Times listening sessions; tests pass their own.
+  final DateTime Function() _clock;
 
   String? _currentBookId;
   String? _loadedBookId;
@@ -168,7 +175,12 @@ class PlayerController extends ChangeNotifier {
           } else {
             _onPlaybackPaused();
             unawaited(_persistNow());
-            unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
+            // At the natural end the engine stops playing before it reports
+            // completion; leave the session for _handlePlaybackCompleted so
+            // Chapter is told the book was finished.
+            if (!_atEndOfFile()) {
+              unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
+            }
           }
           _pushNowPlayingSnapshot();
           notifyListeners();
@@ -893,7 +905,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _onPlaybackResumed() {
-    final now = DateTime.now();
+    final now = _clock();
     if (_sessionBookId != _currentBookId || _sessionStartedAt == null) {
       _sessionBookId = _currentBookId;
       _sessionStartedAt = now;
@@ -905,7 +917,7 @@ class PlayerController extends ChangeNotifier {
 
   void _onPlaybackPaused() {
     if (_activeSegmentStartedAt != null) {
-      final elapsed = DateTime.now()
+      final elapsed = _clock()
           .difference(_activeSegmentStartedAt!)
           .inMilliseconds;
       if (elapsed > 0) {
@@ -913,6 +925,16 @@ class PlayerController extends ChangeNotifier {
       }
       _activeSegmentStartedAt = null;
     }
+  }
+
+  /// Whether playback has reached the end of the loaded file.
+  bool _atEndOfFile() {
+    final total = _engine.currentDuration ?? _duration;
+    if (total == null || total <= Duration.zero) return false;
+    final pos = _engine.currentPosition > _position
+        ? _engine.currentPosition
+        : _position;
+    return pos >= total - const Duration(seconds: 1);
   }
 
   void _resetSessionTracking() {
@@ -938,7 +960,7 @@ class PlayerController extends ChangeNotifier {
     final activeSec = (_accumulatedActiveMs / 1000).round();
     if (!isCompleted && activeSec < 10) return;
 
-    final endedAt = DateTime.now();
+    final endedAt = _clock();
     final startPos = _sessionStartPosition;
     final endPos = isCompleted ? (duration ?? _position) : _position;
 

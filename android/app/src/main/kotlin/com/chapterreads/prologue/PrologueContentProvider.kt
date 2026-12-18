@@ -73,9 +73,11 @@ class PrologueContentProvider : ContentProvider() {
     }
 
     private fun enforceAllowedCaller() {
+        // A caller Android can't name is refused too: the index and covers
+        // are the reader's own library.
         val caller = callingPackage
-        if (caller != null && !allowedCallers.contains(caller)) {
-            throw SecurityException("Caller $caller is not authorized")
+        if (caller == null || !allowedCallers.contains(caller)) {
+            throw SecurityException("Caller ${caller ?: "(unknown)"} is not authorized")
         }
     }
 

@@ -787,4 +787,60 @@ void main() {
     expect(pausedSnap['isPlaying'], isFalse);
     expect(fakeData.recordedSessions, isEmpty);
   });
+
+  test('Playing to the end sends Chapter one finished session', () async {
+    final tempDir = await Directory.systemTemp.createTemp('finish_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final storage = LocalStorageService(baseDirProvider: () async => tempDir);
+    await storage.saveSettings(
+      const AppSettings(chapterMode: ChapterConnectionMode.production),
+    );
+    const book = Audiobook(
+      id: 'dcc1',
+      filePath: '/Audiobooks/dcc1.m4b',
+      fileName: 'dcc1.m4b',
+      fileSizeBytes: 1024,
+      title: 'Dungeon Crawler Carl',
+      duration: Duration(hours: 13),
+      chapterMatch: ChapterBookDetails(
+        workId: 'w_dcc',
+        title: 'Dungeon Crawler Carl',
+      ),
+    );
+    await storage.saveAudiobooks([book]);
+
+    final fakeData = FakeChapterDataSource();
+    final library = LibraryController(
+      storage: storage,
+      scanner: LibraryScannerService(
+        isAndroidOverride: () => false,
+        defaultFolderResolver: () async => '/Audiobooks',
+      ),
+      chapterSync: ChapterSyncService(dataSource: fakeData),
+    );
+    await library.init(autoScan: false);
+
+    final engine = FakeAudioPlayerEngine();
+    var now = DateTime(2026, 12, 18, 20);
+    final player = PlayerController(
+      engine: engine,
+      library: library,
+      clock: () => now,
+    );
+    addTearDown(player.dispose);
+
+    await player.openAndPlay(library.findById('dcc1')!);
+    now = now.add(const Duration(minutes: 15));
+    engine.emitPosition(
+      const Duration(hours: 13) - const Duration(milliseconds: 300),
+    );
+    // The engine stops playing before it reports completion.
+    engine.emitCompletion();
+    for (var i = 0; i < 20 && fakeData.recordedSessions.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+
+    expect(fakeData.recordedSessions, hasLength(1));
+    expect(fakeData.recordedSessions.single.completed, isTrue);
+  });
 }
