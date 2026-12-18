@@ -123,9 +123,10 @@ class DriveDownloadService {
     return dir;
   }
 
-  /// Where Drive file [fileId] is saved once downloaded.
-  Future<String> pathFor(String fileId) async =>
-      p.join((await _dir()).path, '$fileId.audio');
+  /// Where Drive file [fileId] is saved once downloaded, as [extension].
+  /// The extension matters: players pick a decoder from it (iOS does).
+  Future<String> pathFor(String fileId, String extension) async =>
+      p.join((await _dir()).path, '$fileId.$extension');
 
   /// Downloads Drive file [fileId], calling [onProgress] with the fraction
   /// done (null while the size is unknown). Returns the saved file's path,
@@ -135,8 +136,7 @@ class DriveDownloadService {
     void Function(double? fraction)? onProgress,
   }) async {
     _cancelled.remove(fileId);
-    final target = await pathFor(fileId);
-    final partial = File('$target.part');
+    final partial = File(await pathFor(fileId, 'part'));
     final client = _clientFactory();
     try {
       final request = await client.getUrl(_uriFor(fileId));
@@ -176,6 +176,14 @@ class DriveDownloadService {
         if (await partial.exists()) await partial.delete();
         return null;
       }
+      final extension =
+          audioExtensionFromName(
+            response.headers.value('content-disposition'),
+          ) ??
+          audioExtensionFromType(type) ??
+          await audioExtensionFromBytes(partial) ??
+          'mp3';
+      final target = await pathFor(fileId, extension);
       await partial.rename(target);
       return target;
     } catch (_) {
@@ -195,5 +203,64 @@ class DriveDownloadService {
     if (path.isEmpty) return;
     final file = File(path);
     if (await file.exists()) await file.delete();
+  }
+}
+
+/// Extensions Prologue plays, as the folder scanner knows them.
+const _audioExtensions = {
+  'mp3', 'm4b', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wav', //
+};
+
+/// The audio extension of the file name in a Content-Disposition header
+/// (`attachment; filename="Dune.m4b"`), or null.
+String? audioExtensionFromName(String? contentDisposition) {
+  if (contentDisposition == null) return null;
+  final m = RegExp(
+    r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""",
+    caseSensitive: false,
+  ).firstMatch(contentDisposition);
+  if (m == null) return null;
+  final name = Uri.decodeComponent(m.group(1)!.trim());
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return null;
+  final ext = name.substring(dot + 1).toLowerCase();
+  return _audioExtensions.contains(ext) ? ext : null;
+}
+
+/// The extension for audio of MIME type [mimeType], or null.
+String? audioExtensionFromType(String mimeType) => switch (mimeType) {
+  'audio/mpeg' || 'audio/mp3' => 'mp3',
+  'audio/mp4' || 'audio/x-m4b' || 'audio/m4b' => 'm4b',
+  'audio/x-m4a' || 'audio/m4a' => 'm4a',
+  'audio/aac' || 'audio/x-aac' => 'aac',
+  'audio/flac' || 'audio/x-flac' => 'flac',
+  'audio/ogg' || 'application/ogg' => 'ogg',
+  'audio/opus' => 'opus',
+  'audio/wav' || 'audio/x-wav' || 'audio/wave' => 'wav',
+  _ => null,
+};
+
+/// The extension for [file]'s audio from its first bytes, or null.
+Future<String?> audioExtensionFromBytes(File file) async {
+  final raf = await file.open();
+  try {
+    final head = await raf.read(12);
+    bool at(int offset, String tag) =>
+        head.length >= offset + tag.length &&
+        String.fromCharCodes(head.sublist(offset, offset + tag.length)) == tag;
+    if (at(4, 'ftyp')) return 'm4b';
+    if (at(0, 'ID3')) return 'mp3';
+    if (at(0, 'fLaC')) return 'flac';
+    if (at(0, 'OggS')) return 'ogg';
+    if (at(0, 'RIFF') && at(8, 'WAVE')) return 'wav';
+    if (head.length >= 2 && head[0] == 0xFF && head[1] & 0xF6 == 0xF0) {
+      return 'aac'; // ADTS
+    }
+    if (head.length >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0) {
+      return 'mp3';
+    }
+    return null;
+  } finally {
+    await raf.close();
   }
 }

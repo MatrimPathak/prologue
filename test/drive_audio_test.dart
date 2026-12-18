@@ -103,6 +103,35 @@ void main() {
     });
   });
 
+  group('downloaded file extension', () {
+    test('comes from the file name, the type, then the bytes', () async {
+      expect(audioExtensionFromName('attachment; filename="Dune.M4B"'), 'm4b');
+      expect(
+        audioExtensionFromName("attachment; filename*=UTF-8''Dune%20Part.mp3"),
+        'mp3',
+      );
+      expect(audioExtensionFromName('attachment; filename="notes.txt"'), null);
+      expect(audioExtensionFromName(null), null);
+      expect(audioExtensionFromType('audio/mpeg'), 'mp3');
+      expect(audioExtensionFromType('audio/x-m4b'), 'm4b');
+      expect(audioExtensionFromType('application/octet-stream'), null);
+
+      final dir = await Directory.systemTemp.createTemp('drive_ext_');
+      addTearDown(() => dir.delete(recursive: true));
+      Future<String?> sniff(List<int> bytes) async {
+        final f = File('${dir.path}/f')..writeAsBytesSync(bytes);
+        return audioExtensionFromBytes(f);
+      }
+
+      expect(await sniff([0, 0, 0, 32, ...'ftypM4B '.codeUnits]), 'm4b');
+      expect(await sniff([...'ID3'.codeUnits, 4, 0]), 'mp3');
+      expect(await sniff([0xFF, 0xFB, 0x90]), 'mp3');
+      expect(await sniff([0xFF, 0xF1, 0x50]), 'aac');
+      expect(await sniff('OggS'.codeUnits), 'ogg');
+      expect(await sniff([1, 2, 3]), null);
+    });
+  });
+
   group('reconcileDriveBooks', () {
     test('lists one book per file, as parts of one book', () {
       final books = reconcileDriveBooks(
@@ -238,6 +267,8 @@ void main() {
       expect(library.downloadError, isNull);
       expect(saved.isDownloaded, isTrue);
       expect(await File(saved.filePath).readAsBytes(), body);
+      // Unknown type and bytes: saved as .mp3, never a made-up extension.
+      expect(saved.filePath, endsWith('$_a.mp3'));
       expect(saved.fileSizeBytes, 4096);
       expect(library.isDownloading(id), isFalse);
 
