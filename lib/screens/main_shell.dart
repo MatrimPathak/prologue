@@ -25,7 +25,7 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   late int _selectedIndex = widget.initialTab.clamp(0, 2);
   StreamSubscription<PrologueDeepLink>? _linkSub;
   PrologueDeepLink? _pendingDeepLink;
@@ -34,6 +34,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final bridge = context.read<LibraryController>().bridge;
@@ -51,8 +52,18 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     super.dispose();
+  }
+
+  /// Back in the app: fetch from Chapter, so progress and books logged
+  /// there meanwhile show here.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(context.read<LibraryController>().syncOnResume());
+    }
   }
 
   void _handleDeepLink(PrologueDeepLink link) {

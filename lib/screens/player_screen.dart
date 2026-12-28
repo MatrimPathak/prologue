@@ -299,9 +299,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             vertical: 4,
                           ),
                           child: Text(
-                            'Chapter ${activeChapterIdx + 1}',
+                            activeChapter.title.trim().isNotEmpty
+                                ? activeChapter.title.trim()
+                                : 'Chapter ${activeChapterIdx + 1}',
                             textAlign: TextAlign.center,
-                            style: theme.textTheme.displaySmall?.copyWith(
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.headlineSmall?.copyWith(
                               fontFamily: ChapterTypography.serif,
                               color: colors.ink,
                               fontWeight: FontWeight.w700,
@@ -402,12 +406,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               padding: EdgeInsets.zero,
                             ),
                             onPressed: player.togglePlayPause,
-                            child: Icon(
-                              player.isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 40,
-                            ),
+                            child: player.isLoading
+                                ? SizedBox.square(
+                                    key: const Key('player-loading'),
+                                    dimension: 32,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 3,
+                                      color: theme.colorScheme.onPrimary,
+                                    ),
+                                  )
+                                : Icon(
+                                    player.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    size: 40,
+                                  ),
                           ),
                         ),
                         _SkipButton(

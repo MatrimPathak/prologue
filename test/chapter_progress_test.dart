@@ -178,6 +178,41 @@ void main() {
       expect(ListeningSession.fromJson(s.toJson()).isCompleted, isTrue);
     });
 
+    test(
+      'a finished listen marks the book read and closes its read-through',
+      () {
+        const clock = ChapterHlc(1, 0, 'prologue');
+        final read = ChapterProgressDocs.markRead(
+          now: DateTime.utc(2026, 12, 22, 16, 37),
+          clock: clock,
+        );
+        expect(read['status'], 'read');
+        expect(read['statusChangedAt'], '2026-12-22T16:37:00.000Z');
+        expect(read.containsKey('activeReadThroughId'), isFalse);
+        expect((read['fieldClock'] as Map).keys.toSet(), {
+          'status',
+          'statusChangedAt',
+        });
+        final fresh = ChapterProgressDocs.markRead(
+          now: DateTime.utc(2026),
+          clock: clock,
+          newReadThroughId: 'rt-3',
+        );
+        expect(fresh['activeReadThroughId'], 'rt-3');
+
+        final closed = ChapterProgressDocs.finishReadThrough(
+          finishedAt: DateTime.utc(2026, 12, 22, 16, 37),
+          clock: clock,
+        );
+        expect(closed['outcome'], 'finished');
+        expect(closed['finishedAt'], '2026-12-22T16:37:00.000Z');
+        expect((closed['fieldClock'] as Map).keys.toSet(), {
+          'finishedAt',
+          'outcome',
+        });
+      },
+    );
+
     test('LWW documents carry a field clock for each field they set', () {
       const clock = ChapterHlc(1, 0, 'prologue');
       final reading = ChapterProgressDocs.markReading(

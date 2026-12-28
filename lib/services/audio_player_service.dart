@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/audiobook.dart';
 import 'drive_audio_service.dart';
+import 'drive_stream_cache.dart';
 
 abstract class AudiobookPlayerEngine {
   Stream<Duration> get positionStream;
@@ -456,9 +457,14 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
 }
 
 class JustAudioPlayerEngine implements AudiobookPlayerEngine {
-  JustAudioPlayerEngine({AudiobookAudioHandler? handler})
-    : _handler = handler ?? AudiobookAudioHandler(),
-      _ownsHandler = handler == null;
+  JustAudioPlayerEngine({
+    AudiobookAudioHandler? handler,
+    DriveStreamCache? streamCache,
+  }) : _handler = handler ?? AudiobookAudioHandler(),
+       _ownsHandler = handler == null,
+       _streamCache = streamCache ?? DriveStreamCache();
+
+  final DriveStreamCache _streamCache;
 
   final AudiobookAudioHandler _handler;
   final bool _ownsHandler;
@@ -552,6 +558,8 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
+    // Once per app start: keeps the kept stream parts within their limit.
+    unawaited(_streamCache.trim().catchError((Object _) {}));
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.speech());
   }
@@ -580,8 +588,13 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
       chapterEnd: chEnd,
     );
 
+    if (book.isDrive && !book.isDownloaded) {
+      // Reaches the file first, so one that can't be played says why
+      // instead of the player's bare "Source error".
+      await _streamCache.sizeOf(book.driveFileId!);
+    }
     await _player.setAudioSource(
-      audioSourceFor(book),
+      audioSourceFor(book, cache: _streamCache),
       initialPosition: initialPosition > Duration.zero
           ? initialPosition
           : Duration.zero,
@@ -609,10 +622,12 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
   }
 }
 
-/// Where [book] plays from: its file, or for a Drive book not downloaded,
-/// a stream from Google Drive.
-AudioSource audioSourceFor(Audiobook book) {
+/// Where [book] plays from: its file, or for a streamed book not
+/// downloaded, a stream, through [cache] when given so the parts already
+/// fetched are read from the phone.
+AudioSource audioSourceFor(Audiobook book, {DriveStreamCache? cache}) {
   if (book.isDrive && !book.isDownloaded) {
+    if (cache != null) return CachedDriveAudioSource(book.driveFileId!, cache);
     return AudioSource.uri(driveStreamUri(book.driveFileId!));
   }
   return AudioSource.file(book.filePath);
