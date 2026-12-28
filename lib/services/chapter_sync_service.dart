@@ -370,6 +370,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         chapterWorkData: chapterWork,
         userEditionsById: userEditionsById,
         latestAudioProgress: latestAudioProgressByWork[workId],
+        catalog: chapterWorksById,
       );
       if (built != null) {
         books.add(built);
@@ -377,7 +378,15 @@ class FirestoreChapterDataSource implements ChapterDataSource {
     }
 
     // Also include any chapter_works entries not yet on the user's library shelf
-    // so local audiobooks can still match Chapter's curated catalog.
+    // so local audiobooks can still match Chapter's curated catalog. They are
+    // streamed only when a shelf book owns them through Chapter's links: the
+    // whole book a shelf part belongs to (`partOfIds`, A Storm of Swords from
+    // Steel and Snow), or a book a shelf collection holds (`contains`, Bound
+    // and Unbound from Bound and Unbound).
+    final owned = ChapterBookRecordBuilder.ownedThroughLinks(
+      shelfWorkIds: seenChapterWorkIds,
+      chapterWorksById: chapterWorksById,
+    );
     for (final entry in chapterWorksById.entries) {
       if (seenChapterWorkIds.contains(entry.key)) continue;
       final built = ChapterBookRecordBuilder.buildBookDetails(
@@ -386,6 +395,8 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         chapterWorkData: entry.value,
         userEditionsById: userEditionsById,
         latestAudioProgress: latestAudioProgressByWork[entry.key],
+        streamable: owned.contains(entry.key),
+        catalog: chapterWorksById,
       );
       if (built != null) {
         books.add(built);
@@ -466,17 +477,19 @@ class ChapterProgressWriter {
     final status = library['status'] as String?;
     final activeId = library['activeReadThroughId'] as String?;
     String? readThroughId;
+    Map<String, dynamic>? openThrough;
     var openActive = false;
     if (activeId != null) {
-      if (status == 'reading') {
+      final rt = await userDoc.collection('readThroughs').doc(activeId).get();
+      final data = rt.data();
+      if (rt.exists && data != null && data['outcome'] == 'inProgress') {
+        readThroughId = activeId;
+        openThrough = data;
+        openActive = true;
+      } else if (status == 'reading' && !rt.exists) {
+        // Reading without its read-through saved yet: keep using its id.
         readThroughId = activeId;
         openActive = true;
-      } else {
-        final rt = await userDoc.collection('readThroughs').doc(activeId).get();
-        if (rt.exists && rt.data()?['outcome'] == 'inProgress') {
-          readThroughId = activeId;
-          openActive = true;
-        }
       }
     }
     if (!openActive) {
@@ -500,7 +513,29 @@ class ChapterProgressWriter {
         'updatedAt': serverTime,
       });
     }
-    if (status != 'reading' || !openActive) {
+    if (s.isCompleted) {
+      // Listened to the end with every chapter finished: the book is read,
+      // as when the reader marks it read in Chapter. Its read-through is
+      // closed as finished.
+      final throughClock = openThrough?['fieldClock'] is Map
+          ? (openThrough!['fieldClock'] as Map).values
+          : const <Object?>[];
+      batch.set(userDoc.collection('readThroughs').doc(readThroughId), {
+        ...ChapterProgressDocs.finishReadThrough(
+          finishedAt: s.endedAt,
+          clock: ChapterHlc.next(now, throughClock),
+        ),
+        'updatedAt': serverTime,
+      }, SetOptions(merge: true));
+      batch.set(libraryRef, {
+        ...ChapterProgressDocs.markRead(
+          now: now,
+          clock: ChapterHlc.next(now, libraryClock),
+          newReadThroughId: openActive ? null : readThroughId,
+        ),
+        'updatedAt': serverTime,
+      }, SetOptions(merge: true));
+    } else if (status != 'reading' || !openActive) {
       batch.set(libraryRef, {
         ...ChapterProgressDocs.markReading(
           now: now,
@@ -662,24 +697,70 @@ class ChapterBookRecordBuilder {
     if (targetTitle.isEmpty) return null;
     final targetAuthor = ChapterBookMatcher.normalize(authors.join(' '));
 
+    bool sameAuthor(Map<String, dynamic> work) {
+      if (targetAuthor.isEmpty) return true;
+      final workAuthors = _extractAuthors(work, null);
+      if (workAuthors.isEmpty) return true;
+      final normWorkAuthors = ChapterBookMatcher.normalize(
+        workAuthors.join(' '),
+      );
+      return normWorkAuthors.contains(targetAuthor) ||
+          targetAuthor.contains(normWorkAuthors);
+    }
+
     for (final entry in chapterWorksById.entries) {
       final workTitle = ChapterBookMatcher.normalize(
         _nonEmptyString(entry.value['title']) ?? '',
       );
       if (workTitle.isEmpty || workTitle != targetTitle) continue;
-      if (targetAuthor.isEmpty) return entry.key;
+      if (sameAuthor(entry.value)) return entry.key;
+    }
 
-      final workAuthors = _extractAuthors(entry.value, null);
-      if (workAuthors.isEmpty) return entry.key;
-      final normWorkAuthors = ChapterBookMatcher.normalize(
-        workAuthors.join(' '),
+    // Titles that differ only in "Part 1", "Book 2" or "Volume 3" wording,
+    // such as "A Dance with Dragons, Part 1: Dreams and Dust" for Chapter's
+    // "A Dance with Dragons: Dreams and Dust". Only a single such book counts,
+    // so parts told apart by their number alone are never mixed up.
+    final targetLoose = _looseTitle(title);
+    if (targetLoose.isEmpty) return null;
+    String? found;
+    for (final entry in chapterWorksById.entries) {
+      final workLoose = _looseTitle(
+        _nonEmptyString(entry.value['title']) ?? '',
       );
-      if (normWorkAuthors.contains(targetAuthor) ||
-          targetAuthor.contains(normWorkAuthors)) {
-        return entry.key;
+      if (workLoose != targetLoose || !sameAuthor(entry.value)) continue;
+      if (found != null) return null;
+      found = entry.key;
+    }
+    return found;
+  }
+
+  /// [title]'s words without part, book or volume numbers, in order.
+  static String _looseTitle(String title) =>
+      ChapterBookMatcher.normalize(title)
+          .replaceAll(RegExp(r'\b(part|book|volume|vol)\s+\d+\b'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+
+  /// The catalogue books a reader has through the books on their shelf
+  /// ([shelfWorkIds]): the whole book of each shelf part (`partOfIds`) and
+  /// each book a shelf collection holds (`contains`).
+  static Set<String> ownedThroughLinks({
+    required Set<String> shelfWorkIds,
+    required Map<String, Map<String, dynamic>> chapterWorksById,
+  }) {
+    final out = <String>{};
+    for (final id in shelfWorkIds) {
+      final work = chapterWorksById[id];
+      if (work == null) continue;
+      for (final key in const ['partOfIds', 'contains']) {
+        final ids = work[key];
+        if (ids is! List) continue;
+        for (final linked in ids) {
+          if (linked is String && linked.isNotEmpty) out.add(linked);
+        }
       }
     }
-    return null;
+    return out..removeAll(shelfWorkIds);
   }
 
   static ChapterBookDetails? buildBookDetails({
@@ -688,6 +769,8 @@ class ChapterBookRecordBuilder {
     required Map<String, dynamic>? chapterWorkData,
     required Map<String, Map<String, dynamic>> userEditionsById,
     ({int sec, DateTime recordedAt})? latestAudioProgress,
+    bool streamable = true,
+    Map<String, Map<String, dynamic>> catalog = const {},
   }) {
     final activeEditionId = _nonEmptyString(libraryData?['activeEditionId']);
 
@@ -731,9 +814,12 @@ class ChapterBookRecordBuilder {
       }
     }
     // The audio to stream: the chosen audio edition's Drive files, else the
-    // first audio edition that has some.
-    var driveFileIds = _driveFileIdsOf(audioCatalogEdition);
-    if (driveFileIds.isEmpty && rawEditions is List) {
+    // first audio edition that has some. Only a book on the reader's shelf
+    // ([streamable]) is listed for streaming.
+    var driveFileIds = streamable
+        ? _driveFileIdsOf(audioCatalogEdition)
+        : const <String>[];
+    if (streamable && driveFileIds.isEmpty && rawEditions is List) {
       for (final rawEd in rawEditions) {
         if (rawEd is Map && isAudiobookFormat(rawEd['format'])) {
           driveFileIds = _driveFileIdsOf(rawEd);
@@ -822,6 +908,11 @@ class ChapterBookRecordBuilder {
         _parseYear(chapterWorkData?['firstPublishedDate']) ??
         _parseYear(libraryData?['firstPublishedYear']);
 
+    final linked = linkedTitles(
+      _nonEmptyString(chapterWorkData?['id']) ?? workId,
+      chapterWorkData,
+      catalog,
+    );
     return ChapterBookDetails(
       workId: workId,
       title: title,
@@ -855,6 +946,53 @@ class ChapterBookRecordBuilder {
       audioProgressSec: latestAudioProgress?.sec,
       audioProgressRecordedAt: latestAudioProgress?.recordedAt,
       driveFileIds: driveFileIds,
+      partTitles: linked.parts,
+      containedTitles: linked.contained,
+      collectedInTitles: linked.collectedIn,
+    );
+  }
+
+  /// The titles of the books Chapter links to [work] (id [id]) in [catalog]:
+  /// its parts when it is published in parts, the books it collects, and the
+  /// books collecting it.
+  static ({
+    List<String> parts,
+    List<String> contained,
+    List<String> collectedIn,
+  })
+  linkedTitles(
+    String id,
+    Map<String, dynamic>? work,
+    Map<String, Map<String, dynamic>> catalog,
+  ) {
+    String? titleOf(Map<String, dynamic>? w) => _nonEmptyString(w?['title']);
+    final parts = <(num, String)>[];
+    final collectedIn = <String>[];
+    for (final other in catalog.values) {
+      final partOf = other['partOf'];
+      if (partOf is Map && partOf['bookId'] == id) {
+        final title = titleOf(other);
+        if (title != null) parts.add(((partOf['number'] as num?) ?? 0, title));
+      }
+      final holds = other['contains'];
+      if (holds is List && holds.contains(id)) {
+        final title = titleOf(other);
+        if (title != null) collectedIn.add(title);
+      }
+    }
+    parts.sort((a, b) => a.$1.compareTo(b.$1));
+    final contained = <String>[];
+    final holds = work?['contains'];
+    if (holds is List) {
+      for (final heldId in holds) {
+        final title = titleOf(catalog[heldId]);
+        if (title != null) contained.add(title);
+      }
+    }
+    return (
+      parts: [for (final p in parts) p.$2],
+      contained: contained,
+      collectedIn: collectedIn,
     );
   }
 

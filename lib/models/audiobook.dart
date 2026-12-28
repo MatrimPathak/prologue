@@ -79,6 +79,9 @@ class ChapterBookDetails {
     this.audioProgressSec,
     this.audioProgressRecordedAt,
     this.driveFileIds = const [],
+    this.partTitles = const [],
+    this.containedTitles = const [],
+    this.collectedInTitles = const [],
   });
 
   final String workId;
@@ -112,6 +115,17 @@ class ChapterBookDetails {
   /// Google Drive file ids of the audiobook edition's audio, in playing
   /// order, set in Chapter's admin site. Prologue streams them.
   final List<String> driveFileIds;
+
+  /// The titles of the parts a whole book is also published in, in order
+  /// (A Storm of Swords: Steel and Snow, Blood and Gold).
+  final List<String> partTitles;
+
+  /// On a book that collects others: their titles, in order (Bound and
+  /// Unbound holds Bound and Unbound).
+  final List<String> containedTitles;
+
+  /// The titles of the books that collect this one.
+  final List<String> collectedInTitles;
 
   String get authorsLabel => authors.join(', ');
 
@@ -151,6 +165,9 @@ class ChapterBookDetails {
     'audioProgressSec': audioProgressSec,
     'audioProgressRecordedAt': audioProgressRecordedAt?.toIso8601String(),
     'driveFileIds': driveFileIds,
+    'partTitles': partTitles,
+    'containedTitles': containedTitles,
+    'collectedInTitles': collectedInTitles,
   };
 
   factory ChapterBookDetails.fromJson(Map<String, dynamic> json) {
@@ -191,8 +208,15 @@ class ChapterBookDetails {
       driveFileIds: ((json['driveFileIds'] as List?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      partTitles: _titles(json['partTitles']),
+      containedTitles: _titles(json['containedTitles']),
+      collectedInTitles: _titles(json['collectedInTitles']),
     );
   }
+
+  static List<String> _titles(Object? raw) => raw is List
+      ? raw.whereType<String>().where((t) => t.trim().isNotEmpty).toList()
+      : const [];
 }
 
 class Audiobook {

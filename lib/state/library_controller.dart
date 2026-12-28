@@ -784,6 +784,25 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  DateTime? _lastResumeSync;
+
+  /// [syncWithChapter] when the app comes back to the foreground, at most
+  /// once a minute, and only when signed in to Chapter.
+  Future<void> syncOnResume({DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    if (_chapterSession == null ||
+        _settings.chapterMode == ChapterConnectionMode.disabled ||
+        _isSyncingChapter) {
+      return;
+    }
+    final last = _lastResumeSync;
+    if (last != null && at.difference(last) < const Duration(minutes: 1)) {
+      return;
+    }
+    _lastResumeSync = at;
+    await syncWithChapter();
+  }
+
   Future<void> syncWithChapter() async {
     if (_settings.chapterMode == ChapterConnectionMode.disabled) {
       _chapterError = 'Enable Chapter integration first.';
@@ -819,27 +838,7 @@ class LibraryController extends ChangeNotifier {
       if (_books.isNotEmpty) {
         var matched = ChapterBookMatcher.applyMatches(_books, fetched);
         // Pull newer audiobook progress from Chapter when available.
-        matched = matched.map((book) {
-          final cb = book.chapterMatch;
-          if (cb == null || book.isCompleted) return book;
-          if (cb.audioProgressSec == null ||
-              cb.audioProgressRecordedAt == null) {
-            return _finishedIfAtEnd(book);
-          }
-          final remotePos = Duration(seconds: cb.audioProgressSec!);
-          final remoteNewer =
-              book.lastPlayedAt == null ||
-              cb.audioProgressRecordedAt!.isAfter(book.lastPlayedAt!);
-          if (remoteNewer && remotePos > book.position) {
-            return _finishedIfAtEnd(
-              book.copyWith(
-                position: remotePos,
-                lastPlayedAt: cb.audioProgressRecordedAt,
-              ),
-            );
-          }
-          return _finishedIfAtEnd(book);
-        }).toList();
+        matched = matched.map(withChapterProgress).toList();
         _books = matched;
         await _storage.saveAudiobooks(_books);
         unawaited(_pushBooksSnapshot());
@@ -912,6 +911,47 @@ class LibraryController extends ChangeNotifier {
     }();
   }
 
+  /// [book] with Chapter's audiobook progress when it's newer and further on
+  /// than the position here: the same time (4 h 37 min), on any edition.
+  @visibleForTesting
+  static Audiobook withChapterProgress(Audiobook book) {
+    final cb = book.chapterMatch;
+    if (cb == null || book.isCompleted) return book;
+    final recordedAt = cb.audioProgressRecordedAt;
+    if (recordedAt == null || cb.audioProgressSec == null) {
+      return _finishedIfAtEnd(book);
+    }
+    // The same time in this file as logged in Chapter, kept within it.
+    final length = book.effectiveDuration;
+    final logged = Duration(seconds: cb.audioProgressSec!);
+    final remotePos =
+        length != null && length > Duration.zero && logged > length
+        ? length
+        : logged;
+    final remoteNewer =
+        book.lastPlayedAt == null || recordedAt.isAfter(book.lastPlayedAt!);
+    // Taken from Chapter before (its time is Chapter's), or newer and
+    // further on: listened up to there elsewhere.
+    final fromChapter = book.lastPlayedAt == recordedAt;
+    if ((remoteNewer && remotePos > book.position) || fromChapter) {
+      final pos = fromChapter && !remoteNewer ? book.position : remotePos;
+      // The chapters before it are finished, so time left counts from
+      // there, not from the start.
+      final before = book.chapters.isEmpty
+          ? const <int>[]
+          : List<int>.generate(book.chapterIndexAt(pos), (i) => i);
+      return _finishedIfAtEnd(
+        book.copyWith(
+          position: pos,
+          lastPlayedAt: recordedAt,
+          completedChapters: {...book.completedChapters, ...before}.toList()
+            ..sort(),
+        ),
+      );
+    }
+    return _finishedIfAtEnd(book);
+  }
+
   /// [book] marked finished when Chapter has it as read, or when its
   /// position is at its end, as when Chapter's progress is a listen that
   /// reached the last minute.
@@ -919,14 +959,19 @@ class LibraryController extends ChangeNotifier {
     if (book.isCompleted) return book;
     // Read in Chapter and not being listened to here: finished. A listen
     // in progress here (a re-listen) is left alone.
+    final length = book.effectiveDuration;
+    final atEnd =
+        length != null &&
+        length > Duration.zero &&
+        book.position >= length - const Duration(minutes: 1);
     if (book.chapterMatch?.readingStatus?.toLowerCase() == 'read' &&
-        !book.isInProgress) {
+        (!book.isInProgress || atEnd)) {
       return book.copyWith(isCompleted: true);
     }
-    final length = book.effectiveDuration;
-    if (length == null ||
-        length <= Duration.zero ||
-        book.position < length - const Duration(minutes: 1)) {
+    if (!atEnd) return book;
+    // At its end: finished, unless a chapter isn't (the reader's rule).
+    if (book.chapters.isNotEmpty &&
+        book.completedChapters.toSet().length < book.chapters.length) {
       return book;
     }
     return book.copyWith(isCompleted: true);

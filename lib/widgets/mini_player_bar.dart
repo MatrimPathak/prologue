@@ -418,11 +418,24 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
                                         ),
                                       ),
                                       onPressed: onPlayPauseTap,
-                                      icon: Icon(
-                                        isActive && player.isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                      ),
+                                      icon: isActive && player.isLoading
+                                          ? SizedBox.square(
+                                              key: const Key(
+                                                'bottom-player-loading',
+                                              ),
+                                              dimension: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.5,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onPrimary,
+                                              ),
+                                            )
+                                          : Icon(
+                                              isActive && player.isPlaying
+                                                  ? Icons.pause_rounded
+                                                  : Icons.play_arrow_rounded,
+                                            ),
                                     ),
                                     if (isActive)
                                       IconButton(

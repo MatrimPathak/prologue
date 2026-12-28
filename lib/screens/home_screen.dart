@@ -54,7 +54,12 @@ class HomeScreen extends StatelessWidget {
         : greetingBase;
 
     final allBooks = library.listBooks;
-    final activeBook = player.currentBook;
+    // The book in the player, unless it's finished and not playing: a
+    // finished book gives way to what's being listened to next.
+    final loaded = player.currentBook;
+    final activeBook = loaded != null && loaded.isCompleted && !player.isPlaying
+        ? null
+        : loaded;
     final inProgress =
         allBooks.where((b) => b.isInProgress && b.id != activeBook?.id).toList()
           ..sort(
@@ -171,7 +176,7 @@ class HomeScreen extends StatelessWidget {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () => library.scanLibrary(requestPermission: true),
+          onRefresh: library.refreshLibrary,
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [

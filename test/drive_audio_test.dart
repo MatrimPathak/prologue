@@ -87,6 +87,113 @@ void main() {
       expect(again.driveFileIds, [_a, _b]);
     });
 
+    test('a catalogue book off the reader\'s shelf is not streamed', () {
+      final details = ChapterBookRecordBuilder.buildBookDetails(
+        workId: 'w_dune',
+        libraryData: null,
+        chapterWorkData: {
+          'title': 'Dune',
+          'editions': [
+            {
+              'id': 'e3',
+              'format': 'audiobook',
+              'driveFileIds': [_a],
+            },
+          ],
+        },
+        userEditionsById: const {},
+        streamable: false,
+      );
+      expect(details!.driveFileIds, isEmpty);
+      expect(
+        reconcileDriveBooks(chapterBooks: [details], existing: const []).books,
+        isEmpty,
+      );
+    });
+
+    test('a shelf part owns its whole book; a collection, what it holds', () {
+      final owned = ChapterBookRecordBuilder.ownedThroughLinks(
+        shelfWorkIds: {'steel', 'bound_unbound', 'shadow'},
+        chapterWorksById: {
+          'steel': {
+            'title': 'A Storm of Swords: Steel and Snow',
+            'partOfIds': ['storm'],
+          },
+          'bound_unbound': {
+            'title': 'Bound and Unbound',
+            'contains': ['bound', 'unbound', ''],
+          },
+          'find_me': {
+            'title': 'Find Me',
+            'contains': ['shadow', 'reveal'],
+          },
+          'shadow': {'title': 'Shadow Me'},
+          'storm': {'title': 'A Storm of Swords'},
+        },
+      );
+      expect(owned, {'storm', 'bound', 'unbound'});
+    });
+
+    test('a shelf copy titled "Part 1: …" finds Chapter\'s part', () {
+      final works = <String, Map<String, dynamic>>{
+        'dance': {'title': 'A Dance with Dragons'},
+        'dreams': {'title': 'A Dance with Dragons: Dreams and Dust'},
+        'feast': {'title': 'A Dance with Dragons: After the Feast'},
+        'x1': {'title': 'Volumes, Part 1'},
+        'x2': {'title': 'Volumes'},
+      };
+      String? match(String title) =>
+          ChapterBookRecordBuilder.findMatchingChapterWorkId(
+            title: title,
+            authors: const [],
+            chapterWorksById: works,
+          );
+      expect(match('A Dance with Dragons, Part 1: Dreams and Dust'), 'dreams');
+      expect(match('A Dance With Dragons: Part 2 After The Feast'), 'feast');
+      expect(match('A Dance with Dragons'), 'dance');
+      // Two books fit once the number is dropped: neither is picked.
+      expect(match('Volumes, Part 2'), isNull);
+    });
+
+    test('names the parts, the books held and the collections', () {
+      final catalog = <String, Map<String, dynamic>>{
+        'storm': {'id': 'storm', 'title': 'A Storm of Swords'},
+        'blood': {
+          'id': 'blood',
+          'title': 'Blood and Gold',
+          'partOf': {'bookId': 'storm', 'number': 2},
+        },
+        'steel': {
+          'id': 'steel',
+          'title': 'Steel and Snow',
+          'partOf': {'bookId': 'storm', 'number': 1},
+        },
+        'both': {
+          'id': 'both',
+          'title': 'Bound and Unbound',
+          'contains': ['bound', 'unbound', 'gone'],
+        },
+        'bound': {'id': 'bound', 'title': 'Bound'},
+        'unbound': {'id': 'unbound', 'title': 'Unbound'},
+      };
+      ChapterBookDetails details(String id) =>
+          ChapterBookRecordBuilder.buildBookDetails(
+            workId: id,
+            libraryData: null,
+            chapterWorkData: catalog[id],
+            userEditionsById: const {},
+            catalog: catalog,
+          )!;
+      expect(details('storm').partTitles, ['Steel and Snow', 'Blood and Gold']);
+      expect(details('both').containedTitles, ['Bound', 'Unbound']);
+      expect(details('unbound').collectedInTitles, ['Bound and Unbound']);
+      final alone = details('bound');
+      expect(alone.partTitles, isEmpty);
+      expect(alone.containedTitles, isEmpty);
+      final again = ChapterBookDetails.fromJson(details('both').toJson());
+      expect(again.containedTitles, ['Bound', 'Unbound']);
+    });
+
     test('a book without Drive files has none', () {
       final details = ChapterBookRecordBuilder.buildBookDetails(
         workId: 'w',
@@ -295,6 +402,125 @@ void main() {
       expect(library.findById(driveBookId(_a))!.isCompleted, isTrue);
       expect(library.countForFilter(LibraryFilter.unstarted), 0);
     });
+
+    test('played to its end and read in Chapter: finished', () async {
+      // Harry Potter: the phone has it at its end, unfinished; Chapter has
+      // it read. Prologue follows Chapter.
+      chapter.books = [
+        ChapterBookDetails(
+          workId: 'w_dune',
+          title: 'Dune',
+          authors: const ['Frank Herbert'],
+          driveFileIds: const [_a],
+          audioDurationSec: 3600,
+        ),
+      ];
+      await library.syncWithChapter();
+      final id = driveBookId(_a);
+      await library.updatePlaybackProgress(
+        id,
+        position: const Duration(seconds: 3600),
+        isCompleted: false,
+        lastPlayedAt: DateTime(2026, 12, 23),
+      );
+      expect(library.findById(id)!.isInProgress, isTrue);
+
+      chapter.books = [
+        ChapterBookDetails(
+          workId: 'w_dune',
+          title: 'Dune',
+          authors: const ['Frank Herbert'],
+          driveFileIds: const [_a],
+          audioDurationSec: 3600,
+          readingStatus: 'read',
+        ),
+      ];
+      await library.syncWithChapter();
+      expect(library.findById(id)!.isCompleted, isTrue);
+    });
+
+    test('progress logged in Chapter carries over as the same time', () {
+      // Shatter Me: 5 h logged on Audible is 5 h into this file.
+      final book = Audiobook(
+        id: 'd',
+        filePath: '',
+        fileName: 'd',
+        fileSizeBytes: 0,
+        title: 'Shatter Me',
+        duration: const Duration(hours: 10),
+        chapters: const [
+          AudiobookChapter(start: Duration.zero, title: 'Chapter 1'),
+          AudiobookChapter(start: Duration(hours: 4), title: 'Chapter 2'),
+          AudiobookChapter(start: Duration(hours: 8), title: 'Chapter 3'),
+        ],
+        chapterMatch: ChapterBookDetails(
+          workId: 'w',
+          title: 'Shatter Me',
+          audioProgressSec: 18000,
+          audioProgressRecordedAt: DateTime(2026, 12, 23),
+          readingStatus: 'reading',
+        ),
+      );
+      final withProgress = LibraryController.withChapterProgress(book);
+      expect(withProgress.position, const Duration(hours: 5));
+      expect(withProgress.isInProgress, isTrue);
+      // Chapter 1 is behind it; the time left counts from 5 h, not the start.
+      expect(withProgress.completedChapters, [0]);
+      expect(withProgress.remaining, const Duration(hours: 5));
+
+      // Taken from Chapter before this was fixed: its chapters are ticked too.
+      final earlier = LibraryController.withChapterProgress(
+        book.copyWith(
+          position: const Duration(hours: 5),
+          lastPlayedAt: DateTime(2026, 12, 23),
+        ),
+      );
+      expect(earlier.completedChapters, [0]);
+      expect(earlier.position, const Duration(hours: 5));
+
+      // A time past this file's end (a longer edition) stops at its end.
+      final longer = LibraryController.withChapterProgress(
+        Audiobook(
+          id: 'd2',
+          filePath: '',
+          fileName: 'd2',
+          fileSizeBytes: 0,
+          title: 'Shatter Me',
+          duration: const Duration(hours: 10),
+          chapterMatch: ChapterBookDetails(
+            workId: 'w',
+            title: 'Shatter Me',
+            audioProgressSec: 11 * 3600,
+            audioProgressRecordedAt: DateTime(2026, 12, 23),
+          ),
+        ),
+      );
+      expect(longer.position, const Duration(hours: 10));
+    });
+
+    test(
+      'coming back to the app fetches from Chapter, at most once a minute',
+      () async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        chapter.books = const [];
+        final at = DateTime(2026, 12, 23, 19);
+        await library.syncOnResume(now: at);
+        expect(library.findById(driveBookId(_a)), isNull);
+
+        chapter.books = [
+          ChapterBookDetails(
+            workId: 'w_dune',
+            title: 'Dune',
+            authors: const ['Frank Herbert'],
+            driveFileIds: const [_a],
+          ),
+        ];
+        await library.syncOnResume(now: at.add(const Duration(seconds: 30)));
+        expect(library.findById(driveBookId(_a)), isNull);
+        await library.syncOnResume(now: at.add(const Duration(minutes: 2)));
+        expect(library.findById(driveBookId(_a)), isNotNull);
+      },
+    );
 
     test('looks for a streamed book\'s chapters once', () async {
       await library.syncWithChapter();

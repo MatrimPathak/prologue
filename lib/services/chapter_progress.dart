@@ -345,6 +345,25 @@ class ChapterProgressDocs {
     'activeReadThroughId': ?newReadThroughId,
   }, clock);
 
+  /// The library change that marks a book Read, as Chapter does when the
+  /// reader marks it read. Merged into the saved document.
+  static Map<String, dynamic> markRead({
+    required DateTime now,
+    required ChapterHlc clock,
+    String? newReadThroughId,
+  }) => lww({
+    'status': 'read',
+    'statusChangedAt': iso(now),
+    'activeReadThroughId': ?newReadThroughId,
+  }, clock);
+
+  /// Closes a read-through as finished at [finishedAt]. Merged into the
+  /// saved read-through.
+  static Map<String, dynamic> finishReadThrough({
+    required DateTime finishedAt,
+    required ChapterHlc clock,
+  }) => lww({'finishedAt': iso(finishedAt), 'outcome': 'finished'}, clock);
+
   /// A user edition for the audiobook edition from Chapter's catalogue,
   /// when the reader has none saved yet.
   static Map<String, dynamic> audioUserEdition({

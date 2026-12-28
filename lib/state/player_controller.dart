@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpException, SocketException;
 
 import 'package:flutter/foundation.dart';
 
 import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../services/audio_player_service.dart';
+import '../services/drive_audio_service.dart' show DriveFileUnavailable;
 import 'library_controller.dart';
 
 class PlayerController extends ChangeNotifier {
@@ -42,6 +44,7 @@ class PlayerController extends ChangeNotifier {
   Duration _position = Duration.zero;
   Duration? _duration;
   bool _isPlaying = false;
+  bool _isLoading = false;
   double _speed = 1.0;
   String? _errorMessage;
 
@@ -82,6 +85,10 @@ class PlayerController extends ChangeNotifier {
   bool get chapterViewEnabled =>
       hasChapters && _library.settings.chapterViewEnabled;
   bool get pauseAfterChapter => _library.settings.pauseAfterChapter;
+
+  /// Whether the current book's audio is being opened (for a streamed
+  /// book, fetched) and isn't ready to play yet.
+  bool get isLoading => _isLoading;
 
   int get currentChapterIndex {
     final book = currentBook;
@@ -211,12 +218,29 @@ class PlayerController extends ChangeNotifier {
 
     if (isSameBook && _loadedBookId == book.id) {
       if (autoPlay && !_isPlaying) {
-        await _library.updatePlaybackProgress(
-          book.id,
-          position: _position,
-          lastPlayedAt: DateTime.now(),
-          isCompleted: false,
-        );
+        // A finished book, or one played to its end, starts again from the
+        // beginning: playing it never un-finishes it where it ended.
+        final latest = _library.findById(book.id) ?? book;
+        if (latest.isCompleted || _atEndOfFile()) {
+          _resetSessionTracking();
+          _position = Duration.zero;
+          _playingChapterIndex = latest.chapters.isEmpty ? null : 0;
+          await _engine.seek(Duration.zero);
+          await _library.updatePlaybackProgress(
+            book.id,
+            position: Duration.zero,
+            lastPlayedAt: DateTime.now(),
+            isCompleted: false,
+            completedChapters: const [],
+          );
+        } else {
+          await _library.updatePlaybackProgress(
+            book.id,
+            position: _position,
+            lastPlayedAt: DateTime.now(),
+            isCompleted: false,
+          );
+        }
         await _engine.play();
       }
       return;
@@ -240,6 +264,8 @@ class PlayerController extends ChangeNotifier {
         : book.chapterIndexAt(resumePos);
     notifyListeners();
 
+    _isLoading = true;
+    notifyListeners();
     try {
       await _engine.load(book, initialPosition: resumePos);
       if (requestId != _openRequestId) return;
@@ -256,8 +282,13 @@ class PlayerController extends ChangeNotifier {
       }
     } catch (e) {
       if (requestId != _openRequestId) return;
-      _errorMessage = 'Could not play ${book.fileName}: $e';
+      _errorMessage = playErrorMessage(book, e);
       notifyListeners();
+    } finally {
+      if (requestId == _openRequestId && _isLoading) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -988,6 +1019,8 @@ class PlayerController extends ChangeNotifier {
     if (_sleepAtEndOfBook && next == null) {
       _sleepAtEndOfBook = false;
     }
+    // Finished only when every chapter is: then Chapter marks the book read.
+    var finished = true;
     if (bookId != null) {
       if (book != null && book.chapters.isNotEmpty) {
         final lastIdx = book.chapters.length - 1;
@@ -997,6 +1030,7 @@ class PlayerController extends ChangeNotifier {
                 .toSet()
               ..add(lastIdx);
         final allDone = nextSet.length >= book.chapters.length;
+        finished = allDone;
         await _library.updateChapterCompleted(
           bookId,
           lastIdx,
@@ -1013,7 +1047,7 @@ class PlayerController extends ChangeNotifier {
           lastPlayedAt: DateTime.now(),
         );
       }
-      await _flushDirectSessionIfNeeded(isCompleted: true);
+      await _flushDirectSessionIfNeeded(isCompleted: finished);
     }
     _pushNowPlayingSnapshot();
     notifyListeners();
@@ -1040,4 +1074,17 @@ class PlayerController extends ChangeNotifier {
     _engine.dispose();
     super.dispose();
   }
+}
+
+/// What to tell the reader when [book] can't be played because of [error].
+String playErrorMessage(Audiobook book, Object error) {
+  if (error is DriveFileUnavailable) return error.message;
+  if (book.isDrive && !book.isDownloaded) {
+    if (error is SocketException || error is HttpException) {
+      return "Couldn't reach this audiobook. Check your internet connection "
+          'and try again.';
+    }
+    return "Couldn't play this audiobook: $error";
+  }
+  return 'Could not play ${book.fileName}: $error';
 }

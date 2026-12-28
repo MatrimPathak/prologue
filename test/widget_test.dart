@@ -226,7 +226,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('17mins left | 33% completed'), findsOneWidget);
-      expect(find.text('Chapter 2'), findsOneWidget);
+      expect(find.text('Midnight'), findsOneWidget);
       expect(find.byType(ActionChip), findsNothing);
 
       await tester.tap(find.byIcon(Icons.more_vert_rounded));

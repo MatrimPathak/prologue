@@ -618,6 +618,28 @@ class _AboutTabBody extends StatelessWidget {
                 _DetailFactRow(label: 'Narrator', value: book.displayNarrator!),
               if (book.displaySeries != null)
                 _DetailFactRow(label: 'Series', value: book.displaySeries!),
+              if (chapter?.partOfTitle != null)
+                _DetailFactRow(
+                  label: 'Part of',
+                  value: chapter!.partNumber == null
+                      ? chapter!.partOfTitle!
+                      : '${chapter!.partOfTitle} · Part ${chapter!.partNumber}',
+                ),
+              if (chapter?.partTitles.isNotEmpty ?? false)
+                _DetailFactRow(
+                  label: 'Also in parts',
+                  value: chapter!.partTitles.join(', '),
+                ),
+              if (chapter?.containedTitles.isNotEmpty ?? false)
+                _DetailFactRow(
+                  label: 'Contains',
+                  value: chapter!.containedTitles.join(', '),
+                ),
+              if (chapter?.collectedInTitles.isNotEmpty ?? false)
+                _DetailFactRow(
+                  label: 'Also in',
+                  value: chapter!.collectedInTitles.join(', '),
+                ),
               if (chapter?.publisher != null)
                 _DetailFactRow(label: 'Publisher', value: chapter!.publisher!),
               if (totalDuration != null)
@@ -645,10 +667,7 @@ class _AboutTabBody extends StatelessWidget {
                   value: '${book.chapters.length} chapters',
                 ),
               if (book.isDrive && !book.isDownloaded)
-                const _DetailFactRow(
-                  label: 'Format',
-                  value: 'Streamed',
-                )
+                const _DetailFactRow(label: 'Format', value: 'Streamed')
               else
                 _DetailFactRow(
                   label: 'Format',
