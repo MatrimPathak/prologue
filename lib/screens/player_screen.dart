@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
@@ -13,6 +14,8 @@ import '../theme/chapter_typography.dart';
 import '../theme/cover_palette.dart';
 import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
+import '../widgets/chapter_components.dart';
+import '../widgets/pull_to_refresh.dart';
 import '../widgets/skip_icon.dart';
 import 'book_detail_screen.dart';
 
@@ -67,8 +70,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (book == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Now Playing')),
-        body: const Center(
-          child: Text('Select an audiobook from your library to play.'),
+        body: const PullToRefresh.still(
+          child: Center(
+            child: Text('Select an audiobook from your library to play.'),
+          ),
         ),
       );
     }
@@ -80,14 +85,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final activeChapter = player.currentChapter;
     final activeChapterIdx = player.currentChapterIndex;
 
+    // A book in several files is shown and moved through as one.
+    final place = useChapterMode ? null : player.placeInBook;
+    final whole = audioPartsOf(book, library.allBooks).length > 1
+        ? progressAcrossParts(
+            book,
+            library.allBooks,
+            liveFraction: book.progressAt(
+              player.position,
+              total: player.duration,
+            ),
+          )
+        : null;
+
     final scrubberDuration = useChapterMode
         ? (player.chapterDuration > Duration.zero
               ? player.chapterDuration
               : const Duration(seconds: 1))
-        : bookDuration;
+        : place?.length ?? bookDuration;
     final scrubberBasePos = useChapterMode
         ? player.chapterPosition
-        : player.position;
+        : (place?.start ?? Duration.zero) + player.position;
 
     final totalSec = scrubberDuration.inSeconds > 0
         ? scrubberDuration.inSeconds.toDouble()
@@ -104,19 +122,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       positionOverride: currentBookPos,
       totalDurationOverride: totalBookDuration,
     );
-    final rawBookLeft = computedLeft ?? (totalBookDuration - currentBookPos);
+    final rawBookLeft =
+        whole?.remaining ??
+        computedLeft ??
+        (totalBookDuration - currentBookPos);
     final bookLeft = rawBookLeft.isNegative ? Duration.zero : rawBookLeft;
-    final completedPct = book.isCompleted
-        ? 100
-        : book.chapters.isNotEmpty
-        ? (book.progress * 100).round().clamp(0, 100)
-        : (totalBookDuration.inMilliseconds > 0
-              ? ((currentBookPos.inMilliseconds /
-                            totalBookDuration.inMilliseconds) *
-                        100)
-                    .round()
-                    .clamp(0, 100)
-              : 0);
+    final completedPct =
+        ((whole?.fraction ??
+                    book.progressAt(currentBookPos, total: totalBookDuration)) *
+                100)
+            .round();
 
     final skipBack = library.settings.skipBackSeconds;
     final skipForward = library.settings.skipForwardSeconds;
@@ -164,12 +179,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       case _PlayerMenuAction.chapters:
                         _showChaptersSheet(themedContext, player, book);
                       case _PlayerMenuAction.bookmarks:
-                        _showBookmarksSheet(
-                          themedContext,
-                          player,
-                          library,
-                          book,
-                        );
+                        _showBookmarksSheet(themedContext);
                       case _PlayerMenuAction.speed:
                         _showSpeedSheet(themedContext, player);
                       case _PlayerMenuAction.sleepTimer:
@@ -180,7 +190,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         setState(() => _dragSeconds = null);
                         player.setChapterViewEnabled(!useChapterMode);
                       case _PlayerMenuAction.markCompleted:
-                        player.markCompleted();
+                        player.markWholeBookFinished(book);
                       case _PlayerMenuAction.info:
                         BookDetailScreen.open(
                           themedContext,
@@ -350,7 +360,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           if (useChapterMode) {
                             await player.seekWithinChapter(target);
                           } else {
-                            await player.seekTo(target);
+                            await player.seekAcross(
+                              target - (place?.start ?? Duration.zero),
+                            );
                           }
                         },
                       ),
@@ -360,122 +372,155 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            formatClockDuration(displayPos),
-                            style: ChapterTypography.tabularFigures(
-                              theme.textTheme.bodySmall ?? const TextStyle(),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                formatClockDuration(displayPos),
+                                style: ChapterTypography.tabularFigures(
+                                  theme.textTheme.bodySmall ??
+                                      const TextStyle(),
+                                ),
+                              ),
                             ),
                           ),
-                          Text(
-                            '-${formatClockDuration(remaining.isNegative ? Duration.zero : remaining)}',
-                            style: ChapterTypography.tabularFigures(
-                              (theme.textTheme.bodySmall ?? const TextStyle())
-                                  .copyWith(color: colors.inkMuted),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '-${formatClockDuration(remaining.isNegative ? Duration.zero : remaining)}',
+                                style: ChapterTypography.tabularFigures(
+                                  (theme.textTheme.bodySmall ??
+                                          const TextStyle())
+                                      .copyWith(color: colors.inkMuted),
+                                ),
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        if (player.hasChapters)
-                          IconButton(
-                            tooltip: 'Previous chapter',
-                            iconSize: 30,
-                            onPressed: player.previousChapter,
-                            icon: const Icon(Icons.skip_previous_rounded),
-                          ),
-                        _SkipButton(
-                          tooltip: 'Rewind ${skipBack}s',
-                          seconds: skipBack,
-                          forward: false,
-                          onTap: () => player.skipBackward(),
+                    // Smaller only where the buttons don't fit (320 wide).
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: math.max(0, constraints.maxWidth - 48),
                         ),
-                        SizedBox(
-                          width: 72,
-                          height: 72,
-                          child: FilledButton(
-                            style: FilledButton.styleFrom(
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(
-                                  ChapterRadius.lg,
-                                ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            if (player.hasChapters)
+                              IconButton(
+                                tooltip: 'Previous chapter',
+                                iconSize: 30,
+                                onPressed: player.previousChapter,
+                                icon: const Icon(Icons.skip_previous_rounded),
                               ),
-                              padding: EdgeInsets.zero,
+                            _SkipButton(
+                              tooltip: 'Rewind ${skipBack}s',
+                              seconds: skipBack,
+                              forward: false,
+                              onTap: () => player.skipBackward(),
                             ),
-                            onPressed: player.togglePlayPause,
-                            child: player.isLoading
-                                ? SizedBox.square(
-                                    key: const Key('player-loading'),
-                                    dimension: 32,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 3,
-                                      color: theme.colorScheme.onPrimary,
+                            SizedBox(
+                              width: 72,
+                              height: 72,
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      ChapterRadius.lg,
                                     ),
-                                  )
-                                : Icon(
-                                    player.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 40,
                                   ),
-                          ),
+                                  padding: EdgeInsets.zero,
+                                ),
+                                onPressed: player.togglePlayPause,
+                                child: player.isLoading
+                                    ? SizedBox.square(
+                                        key: const Key('player-loading'),
+                                        dimension: 32,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 3,
+                                          color: theme.colorScheme.onPrimary,
+                                        ),
+                                      )
+                                    : Icon(
+                                        player.isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        size: 40,
+                                      ),
+                              ),
+                            ),
+                            _SkipButton(
+                              tooltip: 'Forward ${skipForward}s',
+                              seconds: skipForward,
+                              forward: true,
+                              onTap: () => player.skipForward(),
+                            ),
+                            if (player.hasChapters)
+                              IconButton(
+                                tooltip: 'Next chapter',
+                                iconSize: 30,
+                                onPressed:
+                                    activeChapterIdx + 1 < book.chapters.length
+                                    ? player.nextChapter
+                                    : null,
+                                icon: const Icon(Icons.skip_next_rounded),
+                              ),
+                          ],
                         ),
-                        _SkipButton(
-                          tooltip: 'Forward ${skipForward}s',
-                          seconds: skipForward,
-                          forward: true,
-                          onTap: () => player.skipForward(),
-                        ),
-                        if (player.hasChapters)
-                          IconButton(
-                            tooltip: 'Next chapter',
-                            iconSize: 30,
-                            onPressed:
-                                activeChapterIdx + 1 < book.chapters.length
-                                ? player.nextChapter
-                                : null,
-                            icon: const Icon(Icons.skip_next_rounded),
-                          ),
-                      ],
+                      ),
                     ),
                   ];
 
-                  if (constraints.maxHeight >= 420) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: LayoutBuilder(
-                              builder: (context, artConstraints) {
-                                const labelReserve = 32.0;
-                                final coverMaxH = math.max(
-                                  120.0,
-                                  artConstraints.maxHeight - labelReserve,
-                                );
-                                return Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      topProgressLabel,
-                                      const SizedBox(height: 8),
-                                      buildCoverBox(
-                                        artConstraints.maxWidth,
-                                        coverMaxH,
-                                      ),
-                                    ],
+                  // Larger text needs more height before the cover fits
+                  // above the controls; below that the page scrolls.
+                  final textScale = MediaQuery.textScalerOf(context).scale(1);
+                  if (constraints.maxHeight >=
+                      540 + math.max(0, textScale - 1) * 400) {
+                    return PullToRefresh(
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        child: SizedBox(
+                          height: constraints.maxHeight,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: LayoutBuilder(
+                                    builder: (context, artConstraints) {
+                                      const labelReserve = 32.0;
+                                      final coverMaxH = math.max(
+                                        120.0,
+                                        artConstraints.maxHeight - labelReserve,
+                                      );
+                                      return Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            topProgressLabel,
+                                            const SizedBox(height: 8),
+                                            buildCoverBox(
+                                              artConstraints.maxWidth,
+                                              coverMaxH,
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
                                   ),
-                                );
-                              },
+                                ),
+                                const SizedBox(height: 14),
+                                ...bottomControls,
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 14),
-                          ...bottomControls,
-                        ],
+                        ),
                       ),
                     );
                   }
@@ -484,17 +529,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     160.0,
                     260.0,
                   );
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        topProgressLabel,
-                        const SizedBox(height: 8),
-                        buildCoverBox(fallbackWidth, 240.0),
-                        const SizedBox(height: 16),
-                        ...bottomControls,
-                      ],
+                  return PullToRefresh(
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          topProgressLabel,
+                          const SizedBox(height: 8),
+                          buildCoverBox(fallbackWidth, 240.0),
+                          const SizedBox(height: 16),
+                          ...bottomControls,
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -712,17 +760,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         final isCurrent =
                             !liveBook.isCompleted && idx == currentIdx;
 
-                        double currentFraction = 0;
-                        Duration currentRel = Duration.zero;
-                        if (isCurrent && chDur > Duration.zero) {
-                          final rawRel = livePlayer.position - chStart;
-                          currentRel = rawRel.isNegative
-                              ? Duration.zero
-                              : (rawRel > chDur ? chDur : rawRel);
-                          currentFraction =
-                              (currentRel.inMilliseconds / chDur.inMilliseconds)
-                                  .clamp(0.0, 1.0);
-                        }
+                        final heard = chDur > Duration.zero
+                            ? liveBook.chapterPlaceAt(
+                                idx,
+                                livePlayer.position,
+                                total: totalDur,
+                              )
+                            : Duration.zero;
 
                         return ListTile(
                           selected: isCurrent,
@@ -752,37 +796,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   : FontWeight.w500,
                             ),
                           ),
-                          subtitle: isCurrent
-                              ? Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        chDur > Duration.zero
-                                            ? '${formatClockDuration(currentRel)} / ${formatClockDuration(chDur)} • ${(currentFraction * 100).round()}%'
-                                            : 'Listening',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: colors.highlight,
-                                              letterSpacing: 0.2,
-                                            ),
-                                      ),
-                                      if (chDur > Duration.zero) ...[
-                                        const SizedBox(height: 5),
-                                        ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                            ChapterRadius.pill,
-                                          ),
-                                          child: LinearProgressIndicator(
-                                            value: currentFraction,
-                                            minHeight: 4,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                          subtitle: isCurrent && chDur == Duration.zero
+                              ? Text(
+                                  'Listening',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: colors.highlight,
                                   ),
+                                )
+                              : isCurrent ||
+                                    (!isCompleted && heard > Duration.zero)
+                              ? ChapterPlaceProgress(
+                                  heard: heard,
+                                  length: chDur,
+                                  color: isCurrent ? colors.highlight : null,
                                 )
                               : Text(
                                   isCompleted
@@ -805,7 +831,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             ),
                           ),
                           onTap: () async {
-                            await livePlayer.seekTo(ch.start);
+                            await livePlayer.goToChapter(idx);
                             if (sheetContext.mounted) {
                               Navigator.of(sheetContext).pop();
                             }
@@ -823,91 +849,101 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Future<void> _showBookmarksSheet(
-    BuildContext context,
-    PlayerController player,
-    LibraryController library,
-    Audiobook book,
-  ) async {
-    final noteController = TextEditingController();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-        ),
-        child: SafeArea(
-          child: SizedBox(
-            height: 430,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: noteController,
-                          decoration: InputDecoration(
-                            hintText:
-                                'Note at ${formatClockDuration(player.position)}...',
-                            isDense: true,
-                          ),
+  Future<void> _showBookmarksSheet(BuildContext context) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => const _BookmarksSheet(),
+      );
+}
+
+class _BookmarksSheet extends StatefulWidget {
+  const _BookmarksSheet();
+
+  @override
+  State<_BookmarksSheet> createState() => _BookmarksSheetState();
+}
+
+class _BookmarksSheetState extends State<_BookmarksSheet> {
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = context.read<PlayerController>();
+    final library = context.watch<LibraryController>();
+    final book = player.currentBook;
+    if (book == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SizedBox(
+          height: 430,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _note,
+                        decoration: InputDecoration(
+                          hintText:
+                              'Note at ${formatClockDuration(player.position)}...',
+                          isDense: true,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          await player.addBookmarkAtCurrentPosition(
-                            noteController.text,
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () async {
+                        await player.addBookmarkAtCurrentPosition(_note.text);
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                      child: const Text('Add'),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: book.bookmarks.isEmpty
+                    ? const Center(
+                        child: Text('No bookmarks saved for this book yet.'),
+                      )
+                    : ListView.builder(
+                        itemCount: book.bookmarks.length,
+                        itemBuilder: (context, idx) {
+                          final bm = book.bookmarks[idx];
+                          return ListTile(
+                            leading: const Icon(Icons.bookmark_rounded),
+                            title: Text(bm.note),
+                            subtitle: Text(formatClockDuration(bm.position)),
+                            trailing: IconButton(
+                              tooltip: 'Delete bookmark',
+                              icon: const Icon(Icons.delete_outline_rounded),
+                              onPressed: () =>
+                                  library.removeBookmark(book.id, bm.id),
+                            ),
+                            onTap: () async {
+                              await player.seekTo(bm.position);
+                              if (context.mounted) Navigator.of(context).pop();
+                            },
                           );
-                          noteController.clear();
-                          if (sheetContext.mounted) {
-                            Navigator.of(sheetContext).pop();
-                          }
                         },
-                        child: const Text('Add'),
                       ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: book.bookmarks.isEmpty
-                      ? const Center(
-                          child: Text('No bookmarks saved for this book yet.'),
-                        )
-                      : ListView.builder(
-                          itemCount: book.bookmarks.length,
-                          itemBuilder: (context, idx) {
-                            final bm = book.bookmarks[idx];
-                            return ListTile(
-                              leading: const Icon(Icons.bookmark_rounded),
-                              title: Text(bm.note),
-                              subtitle: Text(formatClockDuration(bm.position)),
-                              trailing: IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded),
-                                onPressed: () =>
-                                    library.removeBookmark(book.id, bm.id),
-                              ),
-                              onTap: () async {
-                                await player.seekTo(bm.position);
-                                if (sheetContext.mounted) {
-                                  Navigator.of(sheetContext).pop();
-                                }
-                              },
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
-    noteController.dispose();
   }
 }
 

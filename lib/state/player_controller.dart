@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
+import '../services/chapter_progress.dart';
 import '../services/audio_player_service.dart';
 import '../services/drive_audio_service.dart' show DriveFileUnavailable;
 import 'library_controller.dart';
@@ -21,7 +22,7 @@ class PlayerController extends ChangeNotifier {
       onFastForward: () => skipForward(),
       onSkipToPrevious: () => hasChapters ? previousChapter() : skipBackward(),
       onSkipToNext: () => hasChapters ? nextChapter() : skipForward(),
-      onSeekAbsolute: seekTo,
+      onSeekAbsolute: seekAcross,
     );
     _engine.configureBridgeCallbacks(
       onPlayFromMediaId: _handleBridgePlayFromMediaId,
@@ -64,6 +65,16 @@ class PlayerController extends ChangeNotifier {
   Duration _sessionStartPosition = Duration.zero;
   DateTime? _activeSegmentStartedAt;
   int _accumulatedActiveMs = 0;
+  String? _sessionId;
+
+  /// When, and where, Chapter was last told of the listening under way.
+  DateTime? _placeSentAt;
+  Duration? _placeSent;
+
+  /// Chapter hears of a book soon after it starts playing, then now and then
+  /// while it plays on.
+  static const _firstPlaceAfter = Duration(seconds: 15);
+  static const _nextPlaceAfter = Duration(minutes: 5);
   bool _managedByExternalReadingMode = false;
 
   String? get currentBookId => _currentBookId;
@@ -145,10 +156,12 @@ class PlayerController extends ChangeNotifier {
   void _bindStreams() {
     _subs.add(
       _engine.positionStream.listen((pos) {
+        _settleAfterJump(from: _position, to: pos);
         _position = pos;
         unawaited(_checkChapterBoundary(pos));
         notifyListeners();
         _maybePersistPosition(pos);
+        _maybeSendPlace();
       }),
     );
 
@@ -173,27 +186,7 @@ class PlayerController extends ChangeNotifier {
       }),
     );
 
-    _subs.add(
-      _engine.playingStream.listen((playing) {
-        if (_isPlaying != playing) {
-          _isPlaying = playing;
-          if (playing) {
-            _onPlaybackResumed();
-          } else {
-            _onPlaybackPaused();
-            unawaited(_persistNow());
-            // At the natural end the engine stops playing before it reports
-            // completion; leave the session for _handlePlaybackCompleted so
-            // Chapter is told the book was finished.
-            if (!_atEndOfFile()) {
-              unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
-            }
-          }
-          _pushNowPlayingSnapshot();
-          notifyListeners();
-        }
-      }),
-    );
+    _subs.add(_engine.playingStream.listen(_onPlayingChanged));
 
     _subs.add(
       _engine.speedStream.listen((sp) {
@@ -241,12 +234,19 @@ class PlayerController extends ChangeNotifier {
             isCompleted: false,
           );
         }
-        await _engine.play();
+        _startPlaying(book);
       }
       return;
     }
 
     if (!isSameBook) {
+      if (_isPlaying) {
+        // Else the player goes straight on into the next file, and what is
+        // heard there is never counted.
+        await _engine.pause();
+        _onPlayingChanged(false);
+        if (requestId != _openRequestId) return;
+      }
       await _flushDirectSessionIfNeeded(isCompleted: false);
       _resetSessionTracking();
       await _persistNow();
@@ -256,6 +256,7 @@ class PlayerController extends ChangeNotifier {
     final resumePos = book.isCompleted ? Duration.zero : book.position;
     _currentBookId = book.id;
     _loadedBookId = null;
+    _heardSinceJump = Duration.zero;
     _position = resumePos;
     _duration = book.effectiveDuration;
     _speed = book.playbackSpeed;
@@ -277,8 +278,9 @@ class PlayerController extends ChangeNotifier {
           position: resumePos,
           lastPlayedAt: DateTime.now(),
           isCompleted: false,
+          completedChapters: book.isCompleted ? const [] : null,
         );
-        await _engine.play();
+        _startPlaying(book);
       }
     } catch (e) {
       if (requestId != _openRequestId) return;
@@ -292,17 +294,109 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
+  void _onPlayingChanged(bool playing) {
+    if (_isPlaying == playing) return;
+    _isPlaying = playing;
+    if (playing) {
+      _onPlaybackResumed();
+    } else {
+      _onPlaybackPaused();
+      unawaited(_persistNow());
+      // At the natural end the engine stops playing before it reports
+      // completion; leave the session for _handlePlaybackCompleted so
+      // Chapter is told the book was finished.
+      if (!_atEndOfFile()) {
+        unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
+      }
+    }
+    _pushNowPlayingSnapshot();
+    notifyListeners();
+  }
+
+  /// Starts playback without waiting for it: the player's `play` only
+  /// completes when it pauses or the book ends.
+  void _startPlaying(Audiobook book) {
+    unawaited(
+      _engine.play().catchError((Object e) {
+        if (_currentBookId != book.id) return;
+        _errorMessage = playErrorMessage(book, e);
+        notifyListeners();
+      }),
+    );
+    _onPlayingChanged(_engine.isPlaying);
+  }
+
   Future<void> openAndPlay(Audiobook book) => openBook(book, autoPlay: true);
+
+  /// Plays one recording of a book ([files], in order) where it was left. One
+  /// not started begins at [from], a share of the book, else at the
+  /// beginning; a finished one starts over.
+  Future<void> playRecording(List<Audiobook> files, {double? from}) async {
+    if (files.isEmpty) return;
+    if (files.any((f) => f.id == _currentBookId && !f.isCompleted)) {
+      return togglePlayPause();
+    }
+    if (files.every((f) => f.isCompleted)) {
+      for (final f in files.skip(1)) {
+        await _library.markBookNotStarted(f.id, tellChapter: false);
+      }
+      return openAndPlay(files.first);
+    }
+    if (from != null && !files.any((f) => f.hasStarted)) {
+      // Where the parts meet is known once each was opened.
+      for (final f in files) {
+        if (files.length < 2 || f.duration != null) continue;
+        await openBook(f);
+        if (_currentBookId != f.id || _loadedBookId != f.id) return;
+        await _library.updatePlaybackProgress(
+          f.id,
+          position: f.position,
+          duration: _engine.currentDuration,
+        );
+      }
+      final start = await _library.placeRecording([
+        for (final f in files) _library.findById(f.id) ?? f,
+      ], from);
+      if (_loadedBookId == start.id) {
+        // Opened just now for its length: it is still at its start.
+        _position = start.position;
+        await _engine.seek(start.position);
+      }
+      return openAndPlay(start);
+    }
+    await openAndPlay(
+      representativePart([for (final (i, f) in files.indexed) (i + 1, f)]),
+    );
+  }
 
   Future<void> playChapter(Audiobook book, int chapterIndex) async {
     if (chapterIndex < 0 || chapterIndex >= book.chapters.length) return;
-    final target = book.chapters[chapterIndex].start;
     await openBook(book, autoPlay: false);
     if (_loadedBookId != book.id) return;
-    await seekTo(target);
+    // The saved copy knows where chapters were left, once it has them.
+    final saved = _library.findById(book.id);
+    await _goToChapter(
+      saved != null && saved.chapters.length == book.chapters.length
+          ? saved
+          : book,
+      chapterIndex,
+    );
     if (!_isPlaying) {
       await togglePlayPause();
     }
+  }
+
+  /// Goes to a chapter of the current book, where it was left. The chapter
+  /// already playing just carries on.
+  Future<void> goToChapter(int index) async {
+    final book = currentBook;
+    if (book != null) await _goToChapter(book, index);
+  }
+
+  Future<void> _goToChapter(Audiobook book, int index) async {
+    if (index < 0 || index >= book.chapters.length) return;
+    if (book.chapterIndexAt(_position) == index) return;
+    await seekTo(book.chapterResumeAt(index));
   }
 
   Future<void> togglePlayPause() async {
@@ -322,15 +416,143 @@ class PlayerController extends ChangeNotifier {
     if (maxDur != null && clamped > maxDur) {
       clamped = maxDur;
     }
+    final left = _position;
     _position = clamped;
+    await _keepPlaceBeforeJump(from: left, to: clamped);
     final book = currentBook;
     if (book != null && book.chapters.isNotEmpty) {
-      _playingChapterIndex = book.chapterIndexAt(clamped);
+      final index = book.chapterIndexAt(clamped);
+      _playingChapterIndex = index;
+      // Leaving a chapter, or going back to its start on the way out of it.
+      if (_loadedBookId == book.id &&
+          (book.chapterIndexAt(left) != index ||
+              clamped == book.chapters[index].start)) {
+        await _library.updateBook(
+          book.withChapterStop(
+            left,
+            total: maxDur,
+            leaving: book.chapterIndexAt(left) != index,
+          ),
+          persist: false,
+        );
+      }
     }
     _syncNotificationChapterState();
     notifyListeners();
     await _engine.seek(clamped);
     await _persistNow();
+  }
+
+  /// The files of the open book, in order, and how long each is; null when it
+  /// is one file, or a length isn't known.
+  (List<Audiobook>, List<Duration>)? _filesOfBook() {
+    final book = currentBook;
+    if (book == null) return null;
+    final files = [
+      for (final (_, f) in audioPartsOf(book, _library.allBooks)) f,
+    ];
+    if (files.length < 2) return null;
+    final lengths = <Duration>[];
+    for (final (i, length) in partLengths(files).indexed) {
+      final own = files[i].id == book.id ? _duration ?? length : length;
+      if (own == null || own <= Duration.zero) return null;
+      lengths.add(own);
+    }
+    return (files, lengths);
+  }
+
+  /// Where the open file starts in the whole book, and how long that is, for
+  /// a book in several files; null for one in a single file.
+  ({Duration start, Duration length})? get placeInBook {
+    final all = _filesOfBook();
+    if (all == null) return null;
+    final (files, lengths) = all;
+    var start = Duration.zero;
+    var length = Duration.zero;
+    for (final (i, f) in files.indexed) {
+      if (f.id == _currentBookId) start = length;
+      length += lengths[i];
+    }
+    return (start: start, length: length);
+  }
+
+  /// [seekTo], where a [target] before this file or past its end is in the
+  /// book's file before or after it, which is opened there.
+  Future<void> seekAcross(Duration target) async {
+    final all = _filesOfBook();
+    if (all == null) return seekTo(target);
+    final (files, lengths) = all;
+    final own = files.indexWhere((f) => f.id == _currentBookId);
+    var i = own;
+    var at = target;
+    while (at.isNegative && i > 0) {
+      at += lengths[--i];
+    }
+    // The last second of a file is its end, where the next one begins.
+    while (i < files.length - 1 &&
+        at >= lengths[i] - const Duration(seconds: 1)) {
+      at -= lengths[i++];
+      if (at.isNegative) at = Duration.zero;
+    }
+    if (i == own) return seekTo(at);
+    final wasPlaying = _isPlaying;
+    var file = files[i].copyWith(playbackSpeed: _speed);
+    if (file.isCompleted && !files.every((f) => f.isCompleted)) {
+      // Going back into a finished file doesn't undo what was heard of it.
+      file = file.copyWith(
+        isCompleted: false,
+        completedChapters: List.generate(file.chapters.length, (c) => c),
+      );
+      await _library.updateBook(file);
+    }
+    await openBook(file);
+    if (_loadedBookId != file.id) return;
+    await seekTo(at);
+    if (wasPlaying && _currentBookId == file.id) await openAndPlay(file);
+  }
+
+  /// How long to listen after a jump before it counts as the place reached.
+  static const _settledAfter = Duration(minutes: 5);
+  Duration _heardSinceJump = Duration.zero;
+
+  /// A long jump in a book without chapters may only be a look: the place it
+  /// was made from is kept until [_settleAfterJump]. With chapters, the
+  /// finished ones already tell what was heard ([Audiobook.heardAt]).
+  Future<void> _keepPlaceBeforeJump({
+    required Duration from,
+    required Duration to,
+  }) async {
+    final book = currentBook;
+    if (book == null || _loadedBookId != book.id) return;
+    final place = book.placeBeforeJump ?? from;
+    final distance = (to - place).abs();
+    // Reading mode in Chapter decides the place itself.
+    final jumped =
+        !_managedByExternalReadingMode &&
+        book.chapters.isEmpty &&
+        distance > const Duration(minutes: 10);
+    if (jumped == (book.placeBeforeJump != null)) return;
+    _heardSinceJump = Duration.zero;
+    await _library.updateBook(
+      book.copyWith(placeBeforeJump: place, clearPlaceBeforeJump: !jumped),
+      persist: false,
+    );
+  }
+
+  /// Counts what is heard after a jump; past [_settledAfter] this is where
+  /// the listener is. Seeks don't count, only playing on.
+  void _settleAfterJump({required Duration from, required Duration to}) {
+    final heard = to - from;
+    if (heard <= Duration.zero || heard > const Duration(seconds: 10)) return;
+    final book = currentBook;
+    if (book?.placeBeforeJump == null || !_isPlaying) return;
+    _heardSinceJump += heard;
+    if (_heardSinceJump < _settledAfter) return;
+    // What was skipped was not listened to in this session.
+    final start = to - _heardSinceJump;
+    _sessionStartPosition = start.isNegative ? Duration.zero : start;
+    _heardSinceJump = Duration.zero;
+    unawaited(_library.updateBook(book!.copyWith(clearPlaceBeforeJump: true)));
   }
 
   Future<void> seekWithinChapter(Duration offsetInChapter) async {
@@ -352,7 +574,7 @@ class PlayerController extends ChangeNotifier {
     if (_position - start > const Duration(seconds: 4) || idx == 0) {
       await seekTo(start);
     } else {
-      await seekTo(book.chapters[idx - 1].start);
+      await goToChapter(idx - 1);
     }
   }
 
@@ -361,7 +583,7 @@ class PlayerController extends ChangeNotifier {
     if (book == null || book.chapters.isEmpty) return;
     final idx = currentChapterIndex;
     if (idx + 1 < book.chapters.length) {
-      await seekTo(book.chapters[idx + 1].start);
+      await goToChapter(idx + 1);
     }
   }
 
@@ -383,14 +605,14 @@ class PlayerController extends ChangeNotifier {
     final Duration? target;
     if (next) {
       target = idx + 1 < book.chapters.length
-          ? book.chapters[idx + 1].start
+          ? book.chapterResumeAt(idx + 1)
           : null;
     } else {
       target =
           (pos - book.chapters[idx].start) > const Duration(seconds: 4) ||
               idx == 0
           ? book.chapters[idx].start
-          : book.chapters[idx - 1].start;
+          : book.chapterResumeAt(idx - 1);
     }
     if (target == null) return;
 
@@ -416,12 +638,12 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> skipBackward([int? seconds]) async {
     final step = seconds ?? _library.settings.skipBackSeconds;
-    await seekTo(_position - Duration(seconds: step));
+    await seekAcross(_position - Duration(seconds: step));
   }
 
   Future<void> skipForward([int? seconds]) async {
     final step = seconds ?? _library.settings.skipForwardSeconds;
-    await seekTo(_position + Duration(seconds: step));
+    await seekAcross(_position + Duration(seconds: step));
   }
 
   Future<void> setSpeed(double newSpeed) async {
@@ -436,45 +658,98 @@ class PlayerController extends ChangeNotifier {
         position: _position,
         speed: clamped,
       );
+      // The speed is the book's, whichever of its files is playing.
+      final book = _library.findById(bookId);
+      if (book == null) return;
+      for (final (_, f) in audioPartsOf(book, _library.allBooks)) {
+        if (f.id == bookId || f.playbackSpeed == clamped) continue;
+        await _library.updateBook(f.copyWith(playbackSpeed: clamped));
+      }
     }
   }
 
+  /// Marks the book that is open finished, here and in Chapter.
   Future<void> markCompleted() async {
-    final bookId = _currentBookId;
-    if (bookId == null) return;
-    await _engine.pause();
     final book = currentBook;
-    final allChapters = book == null
-        ? const <int>[]
-        : List<int>.generate(book.chapters.length, (i) => i);
-    await _library.updatePlaybackProgress(
-      bookId,
-      position: duration ?? _position,
-      isCompleted: true,
-      completedChapters: allChapters,
-      lastPlayedAt: DateTime.now(),
-    );
-    notifyListeners();
+    if (book != null) await markBookFinished(book);
   }
 
   Future<void> markBookFinished(Audiobook book) async {
-    if (_currentBookId == book.id) {
-      await markCompleted();
-      return;
+    final isCurrentBook = _currentBookId == book.id;
+    if (isCurrentBook) {
+      await _engine.pause();
+      // What was heard so far goes to Chapter before the finish.
+      unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
+      _resetSessionTracking();
     }
     await _library.markBookFinished(book.id);
+    if (isCurrentBook) notifyListeners();
   }
 
-  Future<void> markBookNotStarted(Audiobook book) async {
+  /// [markBookFinished] for every file of the book [book] belongs to.
+  Future<void> markWholeBookFinished(Audiobook book) async {
+    final parts = audioPartsOf(book, _library.allBooks);
+    if (parts.length < 2) return markBookFinished(book);
+    if (parts.any((p) => p.$2.id == _currentBookId)) await _engine.pause();
+    // Told once, with the last file marked: then the whole book is finished.
+    final files = [for (final (_, part) in parts.reversed) part];
+    for (final (i, part) in files.indexed) {
+      final workId = part.chapterMatch?.workId;
+      await _library.markBookFinished(
+        part.id,
+        tellChapter:
+            workId != null &&
+            !files.skip(i + 1).any((p) => p.chapterMatch?.workId == workId),
+      );
+    }
+    notifyListeners();
+  }
+
+  /// [markBookNotStarted] for every file of the book [book] belongs to, of
+  /// every recording; or just [files] of them.
+  Future<void> markWholeBookNotStarted(
+    Audiobook book, {
+    bool tellChapter = true,
+    List<Audiobook>? files,
+  }) async {
+    files ??= [
+      for (final (i, r) in recordingsOf(book, _library.allBooks).indexed)
+        if (i == 0 || r.any((f) => f.hasStarted)) ...r,
+    ];
+    for (final file in files) {
+      await markBookNotStarted(file, tellChapter: tellChapter);
+    }
+  }
+
+  /// Deletes the latest read of [book], here and in Chapter: its dates, its
+  /// place and its finished chapters. A recording finished in an earlier read
+  /// stays finished.
+  Future<void> deleteRead(Audiobook book) async {
+    await markWholeBookNotStarted(
+      book,
+      tellChapter: false,
+      files: _library.filesInRead(book),
+    );
+    await _library.deleteReadInChapter(book);
+  }
+
+  Future<void> markBookNotStarted(
+    Audiobook book, {
+    bool tellChapter = true,
+  }) async {
     if (_currentBookId == book.id) {
       await _engine.pause();
+      // What was heard so far belongs to the listen being put away: queue it
+      // for Chapter before the reset, not after.
+      unawaited(_flushDirectSessionIfNeeded(isCompleted: false));
+      _resetSessionTracking();
       if (_loadedBookId == book.id) {
         await _engine.seek(Duration.zero);
       }
       _position = Duration.zero;
       _playingChapterIndex = book.chapters.isEmpty ? null : 0;
     }
-    await _library.markBookNotStarted(book.id);
+    await _library.markBookNotStarted(book.id, tellChapter: tellChapter);
     if (_currentBookId == book.id) {
       _syncNotificationChapterState();
       notifyListeners();
@@ -764,13 +1039,26 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _onLibraryChanged() {
+    // Chapters can arrive while the book plays (a refresh after the file was
+    // given some). Follow them from the saved position, a few seconds behind
+    // the live one, so a chapter ending in between is still marked finished.
+    final book = currentBook;
+    if (book != null &&
+        book.chapters.isNotEmpty &&
+        _playingChapterIndex == null) {
+      final saved = book.position < _position ? book.position : _position;
+      _playingChapterIndex = book.chapterIndexAt(saved);
+    }
     _syncNotificationChapterState();
   }
 
   void _syncNotificationChapterState() {
     final book = currentBook;
     if (book == null) return;
+    final place = placeInBook;
     _engine.updateNotificationState(
+      bookStart: place?.start ?? Duration.zero,
+      bookLength: place?.length ?? Duration.zero,
       book: book,
       chapterTitle: currentChapter?.title,
       chapterIndex: currentChapterIndex,
@@ -803,7 +1091,8 @@ class PlayerController extends ChangeNotifier {
           bookId,
           position: pos,
           duration: _duration,
-          lastPlayedAt: now,
+          // Only listening counts as played, not the seek of a reset.
+          lastPlayedAt: _isPlaying ? now : null,
         ),
       );
     }
@@ -940,7 +1229,10 @@ class PlayerController extends ChangeNotifier {
     if (_sessionBookId != _currentBookId || _sessionStartedAt == null) {
       _sessionBookId = _currentBookId;
       _sessionStartedAt = now;
-      _sessionStartPosition = _position;
+      _sessionId = newUuidV7(now: now);
+      _placeSentAt = null;
+      _placeSent = null;
+      _sessionStartPosition = _heardOf(currentBook);
       _accumulatedActiveMs = 0;
     }
     _activeSegmentStartedAt ??= now;
@@ -968,12 +1260,68 @@ class PlayerController extends ChangeNotifier {
     return pos >= total - const Duration(seconds: 1);
   }
 
+  /// How much of [book], the one playing, has been heard: what Chapter gets.
+  Duration _heardOf(Audiobook? book) =>
+      book?.heardAt(_position, total: duration) ?? _position;
+
   void _resetSessionTracking() {
     _sessionBookId = null;
     _sessionStartedAt = null;
+    _sessionId = null;
+    _placeSentAt = null;
+    _placeSent = null;
     _sessionStartPosition = Duration.zero;
     _activeSegmentStartedAt = null;
     _accumulatedActiveMs = 0;
+  }
+
+  void _maybeSendPlace() {
+    final started = _sessionStartedAt;
+    if (!_isPlaying || started == null) return;
+    final sent = _placeSentAt;
+    final due = sent == null
+        ? started.add(_firstPlaceAfter)
+        : sent.add(_nextPlaceAfter);
+    if (!_clock().isBefore(due)) unawaited(sendPlace());
+  }
+
+  /// Tells Chapter how far the book playing is, without ending the session:
+  /// Chapter shows it as being read, and where, before it is paused. Also
+  /// when Prologue is left, as the reader may be on the way to Chapter.
+  Future<void> sendPlace() async {
+    final startedAt = _sessionStartedAt;
+    final bookId = _sessionBookId;
+    if (_managedByExternalReadingMode ||
+        !_isPlaying ||
+        startedAt == null ||
+        bookId == null ||
+        bookId != _currentBookId) {
+      return;
+    }
+    final now = _clock();
+    final active =
+        _accumulatedActiveMs +
+        (_activeSegmentStartedAt == null
+            ? 0
+            : now.difference(_activeSegmentStartedAt!).inMilliseconds);
+    if (active < 10000) return;
+    final book = _library.findById(bookId);
+    if (book == null) return;
+    final heard = _heardOf(book);
+    if (_placeSent == heard) return;
+    _placeSentAt = now;
+    _placeSent = heard;
+    await _library.recordDirectSessionToChapter(
+      sessionId: _sessionId,
+      stillListening: true,
+      book: book,
+      startedAt: startedAt,
+      endedAt: now,
+      activeDurationSec: (active / 1000).round(),
+      startPosition: _sessionStartPosition,
+      endPosition: heard,
+      isCompleted: false,
+    );
   }
 
   Future<void> _flushDirectSessionIfNeeded({required bool isCompleted}) async {
@@ -983,7 +1331,7 @@ class PlayerController extends ChangeNotifier {
     final startedAt = _sessionStartedAt;
     if (bookId == null || startedAt == null) return;
     final book = _library.findById(bookId);
-    if (book == null || book.chapterMatch == null) {
+    if (book == null) {
       if (isCompleted) _resetSessionTracking();
       return;
     }
@@ -992,13 +1340,15 @@ class PlayerController extends ChangeNotifier {
     if (!isCompleted && activeSec < 10) return;
 
     final endedAt = _clock();
+    final sessionId = _sessionId;
     final startPos = _sessionStartPosition;
-    final endPos = isCompleted ? (duration ?? _position) : _position;
+    final endPos = isCompleted ? (duration ?? _position) : _heardOf(book);
 
     // Reset before network call so concurrent triggers don't double-submit.
     _resetSessionTracking();
 
     await _library.recordDirectSessionToChapter(
+      sessionId: sessionId,
       book: book,
       startedAt: startedAt,
       endedAt: endedAt,
@@ -1052,7 +1402,9 @@ class PlayerController extends ChangeNotifier {
     _pushNowPlayingSnapshot();
     notifyListeners();
     if (next != null) {
-      final latest = _library.findById(next.id) ?? next;
+      final latest = (_library.findById(next.id) ?? next).copyWith(
+        playbackSpeed: _speed,
+      );
       await openBook(latest, autoPlay: true);
     }
   }

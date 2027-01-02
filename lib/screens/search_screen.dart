@@ -13,6 +13,8 @@ import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/chapter_components.dart';
 import '../widgets/mini_player_bar.dart';
+import '../widgets/pull_to_refresh.dart';
+import '../widgets/recordings.dart';
 import 'book_detail_screen.dart';
 
 enum _SearchField { all, title, author, series, narrator }
@@ -111,58 +113,48 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           const SizedBox(height: ChapterSpacing.xs),
           Expanded(
-            child: _query.trim().isEmpty
-                ? _IdleSearchView(
-                    seriesNames: seriesNames,
-                    recentBooks: all.take(8).toList(),
-                    activeBookId: player.currentBookId,
-                    isPlaying: player.isPlaying,
-                    onPickQuery: (q) {
-                      _text
-                        ..text = q
-                        ..selection = TextSelection.collapsed(offset: q.length);
-                      setState(() => _query = q);
-                    },
-                    onOpenBook: (book) =>
-                        BookDetailScreen.open(context, bookId: book.id),
-                    onTogglePlay: (book) async {
-                      if (player.currentBookId == book.id) {
-                        await player.togglePlayPause();
-                      } else {
-                        await player.openAndPlay(book);
-                      }
-                    },
-                  )
-                : matches.isEmpty
-                ? const ChapterEmptyState(
-                    icon: Icons.search_off_rounded,
-                    title: 'No matching audiobooks',
-                    body: 'Try another title, author, series, or switch field filter.',
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: ChapterSpacing.sm,
+            child: PullToRefresh(
+              child: _query.trim().isEmpty
+                  ? _IdleSearchView(
+                      seriesNames: seriesNames,
+                      recentBooks: all.take(8).toList(),
+                      activeBookId: player.currentBookId,
+                      isPlaying: player.isPlaying,
+                      onPickQuery: (q) {
+                        _text
+                          ..text = q
+                          ..selection = TextSelection.collapsed(
+                            offset: q.length,
+                          );
+                        setState(() => _query = q);
+                      },
+                      onOpenBook: (book) =>
+                          BookDetailScreen.open(context, bookId: book.id),
+                      onTogglePlay: (book) => togglePlayFromList(context, book),
+                    )
+                  : matches.isEmpty
+                  ? const _NoMatches()
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: ChapterSpacing.sm,
+                      ),
+                      itemCount: matches.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final book = matches[index];
+                        return _SearchBookRow(
+                          book: book,
+                          isPlaying:
+                              player.currentBookId == book.id &&
+                              player.isPlaying,
+                          onTap: () =>
+                              BookDetailScreen.open(context, bookId: book.id),
+                          onPlay: () => togglePlayFromList(context, book),
+                        );
+                      },
                     ),
-                    itemCount: matches.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final book = matches[index];
-                      return _SearchBookRow(
-                        book: book,
-                        isPlaying:
-                            player.currentBookId == book.id && player.isPlaying,
-                        onTap: () =>
-                            BookDetailScreen.open(context, bookId: book.id),
-                        onPlay: () async {
-                          if (player.currentBookId == book.id) {
-                            await player.togglePlayPause();
-                          } else {
-                            await player.openAndPlay(book);
-                          }
-                        },
-                      );
-                    },
-                  ),
+            ),
           ),
         ],
       ),
@@ -207,6 +199,25 @@ class _SearchScreenState extends State<SearchScreen> {
   };
 }
 
+class _NoMatches extends StatelessWidget {
+  const _NoMatches();
+
+  @override
+  Widget build(BuildContext context) => const CustomScrollView(
+    physics: AlwaysScrollableScrollPhysics(),
+    slivers: [
+      SliverFillRemaining(
+        hasScrollBody: false,
+        child: ChapterEmptyState(
+          icon: Icons.search_off_rounded,
+          title: 'No matching audiobooks',
+          body: 'Try another title, author, series, or switch field filter.',
+        ),
+      ),
+    ],
+  );
+}
+
 class _IdleSearchView extends StatelessWidget {
   const _IdleSearchView({
     required this.seriesNames,
@@ -229,6 +240,7 @@ class _IdleSearchView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: ChapterSpacing.xl),
       children: [
         if (seriesNames.isNotEmpty) ...[
@@ -352,7 +364,13 @@ class _SearchBookRow extends StatelessWidget {
                   if (dur != null) ...[
                     const SizedBox(height: ChapterSpacing.xs),
                     Text(
-                      formatHumanDuration(dur),
+                      formatProgressLabel(
+                        fraction: whole.fraction,
+                        hasStarted: whole.hasStarted,
+                        isCompleted: whole.isCompleted,
+                        total: dur,
+                        remaining: whole.remaining,
+                      ),
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.inkMuted,
                       ),

@@ -22,6 +22,11 @@ class AppSettings {
     this.chapterEmulatorHost = '10.0.2.2',
     this.chapterUserId,
     this.chapterUserEmail,
+    this.missedChaptersRepaired = false,
+    this.chapterUserName,
+    this.chapterPhotoUrl,
+    this.analyticsConsent = false,
+    this.crashConsent = false,
   });
 
   final String? audiobooksFolderPath;
@@ -38,6 +43,17 @@ class AppSettings {
   final String chapterEmulatorHost;
   final String? chapterUserId;
   final String? chapterUserEmail;
+
+  /// Whether books that got their chapters mid-listen were corrected (once).
+  final bool missedChaptersRepaired;
+
+  /// The reader's name and photo from their Google account.
+  final String? chapterUserName;
+  final String? chapterPhotoUrl;
+
+  /// Off until the reader turns them on in Settings.
+  final bool analyticsConsent;
+  final bool crashConsent;
 
   AppSettings copyWith({
     String? audiobooksFolderPath,
@@ -56,6 +72,11 @@ class AppSettings {
     String? chapterUserId,
     bool clearChapterUser = false,
     String? chapterUserEmail,
+    bool? missedChaptersRepaired,
+    String? chapterUserName,
+    String? chapterPhotoUrl,
+    bool? analyticsConsent,
+    bool? crashConsent,
   }) {
     return AppSettings(
       audiobooksFolderPath: clearFolderPath
@@ -78,6 +99,16 @@ class AppSettings {
       chapterUserEmail: clearChapterUser
           ? null
           : (chapterUserEmail ?? this.chapterUserEmail),
+      missedChaptersRepaired:
+          missedChaptersRepaired ?? this.missedChaptersRepaired,
+      chapterUserName: clearChapterUser
+          ? null
+          : (chapterUserName ?? this.chapterUserName),
+      chapterPhotoUrl: clearChapterUser
+          ? null
+          : (chapterPhotoUrl ?? this.chapterPhotoUrl),
+      analyticsConsent: analyticsConsent ?? this.analyticsConsent,
+      crashConsent: crashConsent ?? this.crashConsent,
     );
   }
 
@@ -96,6 +127,11 @@ class AppSettings {
     'chapterEmulatorHost': chapterEmulatorHost,
     'chapterUserId': chapterUserId,
     'chapterUserEmail': chapterUserEmail,
+    'missedChaptersRepaired': missedChaptersRepaired,
+    'chapterUserName': chapterUserName,
+    'chapterPhotoUrl': chapterPhotoUrl,
+    'analyticsConsent': analyticsConsent,
+    'crashConsent': crashConsent,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -131,6 +167,12 @@ class AppSettings {
           (json['chapterEmulatorHost'] as String?) ?? '10.0.2.2',
       chapterUserId: json['chapterUserId'] as String?,
       chapterUserEmail: json['chapterUserEmail'] as String?,
+      missedChaptersRepaired:
+          (json['missedChaptersRepaired'] as bool?) ?? false,
+      chapterUserName: json['chapterUserName'] as String?,
+      chapterPhotoUrl: json['chapterPhotoUrl'] as String?,
+      analyticsConsent: json['analyticsConsent'] == true,
+      crashConsent: json['crashConsent'] == true,
     );
   }
 }

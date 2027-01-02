@@ -33,8 +33,9 @@ String driveShareLink(String fileId) =>
 /// The library id of the book streamed from Drive file [fileId].
 String driveBookId(String fileId) => 'drive_$fileId';
 
-/// The Drive books [chapterBooks] call for, one per Drive file, keeping what
-/// [existing] knows of each (position, bookmarks, a download).
+/// The Drive books [chapterBooks] call for, one per Drive file of each
+/// recording, keeping what [existing] knows of each (position, bookmarks, a
+/// download).
 ///
 /// A book in several files gets ", Part n" on its title, so lists show it
 /// once, like a local book split into parts. When [complete] is false (the
@@ -51,7 +52,13 @@ String driveBookId(String fileId) => 'drive_$fileId';
   };
   final books = <Audiobook>[];
   final kept = <String>{};
-  for (final cb in chapterBooks) {
+  for (final cb in [
+    for (final b in chapterBooks)
+      if (b.recordings.isEmpty)
+        b
+      else
+        for (final r in b.recordings) b.forRecording(r.id),
+  ]) {
     final ids = cb.driveFileIds;
     for (var i = 0; i < ids.length; i++) {
       final fileId = ids[i];
@@ -133,6 +140,19 @@ class DriveDownloadService {
     try {
       final source = HttpRangeSource(client, _uriFor(fileId));
       return await ChapterExtractor.extractChaptersFrom(source);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// How long Drive file [fileId] plays, read from its header; null when the
+  /// file doesn't say. Throws when it can't be read.
+  Future<Duration?> readLength(String fileId) async {
+    final client = _clientFactory();
+    try {
+      return await ChapterExtractor.readMp4Duration(
+        HttpRangeSource(client, _uriFor(fileId)),
+      );
     } finally {
       client.close(force: true);
     }

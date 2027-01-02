@@ -131,15 +131,8 @@ class _MiniPlayerBarState extends State<MiniPlayerBar>
               ? (player.chapterPosition.inMilliseconds /
                         chapterDur.inMilliseconds)
                     .clamp(0.0, 1.0)
-              : book.chapters.isNotEmpty
-              ? book.progress.clamp(0.0, 1.0)
-              : (total != null && total > Duration.zero)
-              ? (player.position.inMilliseconds / total.inMilliseconds).clamp(
-                  0.0,
-                  1.0,
-                )
-              : 0.0)
-        : book.progress.clamp(0.0, 1.0);
+              : book.progressAt(player.position, total: total))
+        : book.progress;
 
     // A book split across files (Binding 13 Part One, Part Two) shows its
     // progress through the whole book; chapter view still shows the chapter.

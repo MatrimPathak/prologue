@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 
@@ -12,6 +13,7 @@ import '../services/drive_audio_service.dart';
 import '../services/library_scanner_service.dart';
 import '../services/prologue_bridge_service.dart';
 import '../services/storage_service.dart';
+import '../services/telemetry_service.dart';
 
 class LibraryController extends ChangeNotifier {
   LibraryController({
@@ -20,6 +22,7 @@ class LibraryController extends ChangeNotifier {
     required this._chapterSync,
     PrologueBridgeService? bridge,
     DriveDownloadService? driveDownloads,
+    this.telemetry = const TelemetryService(),
   }) : _bridge = bridge ?? PrologueBridgeService(),
        _driveDownloads = driveDownloads ?? DriveDownloadService();
 
@@ -28,10 +31,12 @@ class LibraryController extends ChangeNotifier {
   final ChapterSyncService _chapterSync;
   final PrologueBridgeService _bridge;
   final DriveDownloadService _driveDownloads;
+  final TelemetryService telemetry;
 
   /// Drive books downloading now: book id → fraction done (null: unknown).
   final Map<String, double?> _downloads = {};
   String? _downloadError;
+  String? _downloadErrorBook;
 
   List<Audiobook> _books = [];
   List<ChapterBookDetails> _chapterBooks = [];
@@ -49,6 +54,23 @@ class LibraryController extends ChangeNotifier {
   /// Listening sessions waiting to be written to Chapter (P39).
   List<ListeningSession> _listeningOutbox = [];
   Future<void>? _flushing;
+  Timer? _sendAgain;
+  int _failedSends = 0;
+  bool _chapterUnreachable = false;
+
+  /// How long a page pulled down shows it is refreshing. What takes longer
+  /// carries on and shows when it arrives.
+  static const pullLimit = Duration(seconds: 20);
+
+  /// Together no longer than [pullLimit]: sending what waited, then reading.
+  static const _sendLimit = Duration(seconds: 8);
+  static const _progressLimit = Duration(seconds: 12);
+  static const _fetchLimit = Duration(seconds: 60);
+
+  /// Every session recorded on this phone, for Insights.
+  List<ListeningSession> _history = [];
+  static const _historyLimit = 5000;
+  List<ListeningSession> get listeningHistory => List.unmodifiable(_history);
   static const _outboxLimit = 500;
   String? _installedChapterPackage;
 
@@ -65,6 +87,10 @@ class LibraryController extends ChangeNotifier {
 
   /// Why the last download failed, until the next one starts.
   String? get downloadError => _downloadError;
+
+  /// The same, when it was [bookId]'s download.
+  String? downloadErrorFor(String bookId) =>
+      _downloadErrorBook == bookId ? _downloadError : null;
   bool get isScanning => _isScanning;
   bool get isSyncingChapter => _isSyncingChapter;
   FolderScanStatus? get lastScanStatus => _lastScanStatus;
@@ -72,6 +98,13 @@ class LibraryController extends ChangeNotifier {
   String? get chapterError => _chapterError;
   String? get chapterWarning => _chapterWarning;
   ChapterSessionInfo? get chapterSession => _chapterSession;
+
+  /// Whether the last try to reach Chapter failed: what is here may be older
+  /// than what Chapter has, and the other way round.
+  bool get chapterUnreachable =>
+      _chapterUnreachable &&
+      _chapterSession != null &&
+      _settings.chapterMode != ChapterConnectionMode.disabled;
   int get pendingChapterSessions => _listeningOutbox.length;
   String? get installedChapterPackage => _installedChapterPackage;
   bool get hasChapterApp => _installedChapterPackage != null;
@@ -85,8 +118,285 @@ class LibraryController extends ChangeNotifier {
   List<Audiobook> get listBooks =>
       List.unmodifiable(collapseAudioParts(_books));
 
-  /// [book]'s progress across every part of the book it belongs to.
-  BookProgress progressOf(Audiobook book) => progressAcrossParts(book, _books);
+  /// [book]'s progress across every part of the book it belongs to, on the
+  /// recording of it that is furthest.
+  BookProgress progressOf(Audiobook book) => progressOfBook(book, _books);
+
+  /// The files [book]'s current read is on, of any recording; its own when
+  /// it isn't started.
+  List<Audiobook> filesInRead(Audiobook book) {
+    final recordings = recordingsOf(book, _books);
+    final read = recordingsInRead(recordings);
+    return recordings.length < 2 || read.isEmpty
+        ? recordings.first
+        : [for (final r in read) ...r];
+  }
+
+  /// The recordings Chapter has of [book], each with its files here (none
+  /// when its audio isn't linked yet). Empty for a book with only one.
+  List<(BookRecording, List<Audiobook>)> recordingsFor(Audiobook book) {
+    final match = book.chapterMatch;
+    if (match?.recordingId == null) return const [];
+    final all =
+        _chapterBooks
+            .where((cb) => cb.workId == match!.workId)
+            .firstOrNull
+            ?.recordings ??
+        const <BookRecording>[];
+    final available = [
+      for (final r in all)
+        if (r.isAvailable) r,
+    ];
+    return [
+      for (final r in all)
+        // The same recording listed twice in the catalogue shows once.
+        if (r.isAvailable ||
+            !available.any(
+              (a) => a.label == r.label && a.publisher == r.publisher,
+            ))
+          (
+            r,
+            [
+              for (final b in _books)
+                if (b.chapterMatch?.workId == match!.workId &&
+                    b.chapterMatch?.recordingId == r.id)
+                  b,
+            ],
+          ),
+    ];
+  }
+
+  /// Whether playing [book] from a list asks which recording: it has more than
+  /// one to play and none is under way.
+  bool asksForRecording(Audiobook book) {
+    if (recordingsFor(book).where((r) => r.$2.isNotEmpty).length < 2) {
+      return false;
+    }
+    final inUse = recordingInUse(recordingsOf(book, _books));
+    return inUse.every((f) => f.isCompleted) ||
+        !inUse.any((f) => f.hasStarted || f.lastPlayedAt != null);
+  }
+
+  /// Puts an unstarted recording ([files], in order) [fraction] of the way
+  /// through, as if listened to up to there. Returns the file to play.
+  Future<Audiobook> placeRecording(
+    List<Audiobook> files,
+    double fraction,
+  ) async {
+    final place = placeAtFraction(files, fraction);
+    if (place == null) return files.first;
+    final (index, position) = place;
+    final lengths = partLengths(files);
+    final now = DateTime.now();
+    for (final (i, f) in files.take(index + 1).indexed) {
+      final done = i < index;
+      await updateBook(
+        f.copyWith(
+          position: done ? lengths[i] : position,
+          isCompleted: done,
+          completedChapters: List.generate(
+            done ? f.chapters.length : max(0, f.chapterIndexAt(position)),
+            (i) => i,
+          ),
+          lastPlayedAt: now,
+        ),
+      );
+    }
+    return findById(files[index].id) ?? files[index];
+  }
+
+  /// When the current (else latest) read of [book] started and finished:
+  /// Chapter's dates, else this phone's. Chapter's from before it was marked
+  /// not started belong to a read that was put away.
+  ReadDates datesOf(Audiobook book) {
+    final parts = filesInRead(book);
+    final resets = [for (final p in parts) ?p.resetAt]..sort();
+    final reset = resets.lastOrNull;
+    final match =
+        book.chapterMatch ??
+        parts.map((p) => p.chapterMatch).nonNulls.firstOrNull;
+    // Read in Chapter since then: an earlier read is what's left there.
+    final readSince =
+        reset != null &&
+        match?.readingStatus == 'read' &&
+        (match?.statusChangedAt?.isAfter(reset) ?? false);
+    final starts = [
+      for (final p in parts)
+        // Just put on: its start is dated once a place is saved.
+        ?p.startedAt ??
+            (match?.recordingId != null && !p.isCompleted
+                ? p.lastPlayedAt
+                : null),
+    ]..sort();
+    final finishes = [for (final p in parts) ?p.finishedAt]..sort();
+    final done = progressOf(book).isCompleted;
+    // Another recording begun after the read Chapter has the dates of.
+    final newRead =
+        !done &&
+        match?.recordingId != null &&
+        match?.finishedAt != null &&
+        (starts.firstOrNull?.isAfter(match!.finishedAt!) ?? false);
+    DateTime? since(DateTime? at) =>
+        at == null ||
+            newRead ||
+            (reset != null && !readSince && !at.isAfter(reset))
+        ? null
+        : at;
+    return (
+      started: since(match?.startedAt) ?? starts.firstOrNull,
+      finished: since(match?.finishedAt) ?? (done ? finishes.lastOrNull : null),
+    );
+  }
+
+  /// Sets when the latest read of [book] started and finished, here and in
+  /// Chapter; `null` removes a date. A read can't end before it began, so the
+  /// start moves back with an earlier finish.
+  Future<void> setDates(Audiobook book, ReadDates dates) async {
+    final finish = dates.finished;
+    var start = dates.started;
+    if (start != null && finish != null && start.isAfter(finish)) {
+      start = finish;
+    }
+    final set = (started: start, finished: finish);
+    final parts = {for (final p in filesInRead(book)) p.id};
+    final workId = _books
+        .where((b) => parts.contains(b.id))
+        .map((b) => b.chapterMatch?.workId)
+        .nonNulls
+        .firstOrNull;
+    ChapterBookDetails dated(ChapterBookDetails cb) =>
+        cb.workId == workId ? cb.withDates(set) : cb;
+    _chapterBooks = _chapterBooks.map(dated).toList();
+    _books = [
+      for (final b in _books)
+        if (parts.contains(b.id))
+          b.copyWith(
+            clearDates: true,
+            startedAt: b.hasStarted || b.isCompleted ? start : null,
+            finishedAt: b.isCompleted ? finish : null,
+            chapterMatch: b.chapterMatch == null
+                ? null
+                : dated(b.chapterMatch!),
+          )
+        else if (b.chapterMatch != null)
+          b.copyWith(chapterMatch: dated(b.chapterMatch!))
+        else
+          b,
+    ];
+    notifyListeners();
+    await _storage.saveChapterBooks(_chapterBooks);
+    await _storage.saveAudiobooks(_books);
+    if (workId == null ||
+        _settings.chapterMode == ChapterConnectionMode.disabled) {
+      return;
+    }
+    final now = DateTime.now();
+    await _enqueueForChapter(
+      ListeningSession(
+        id: newUuidV7(now: now),
+        eventId: newUuidV7(now: now),
+        bookId: book.id,
+        workId: workId,
+        startedAt: now,
+        endedAt: now,
+        activeDurationSec: 0,
+        startPositionSec: 0,
+        endPositionSec: 0,
+        isCompleted: progressOf(book).isCompleted,
+        dates: set,
+      ),
+    );
+  }
+
+  /// [cb], just read from Chapter, with the dates still waiting to be sent.
+  ChapterBookDetails _withQueuedDates(ChapterBookDetails cb) {
+    final queued = _listeningOutbox
+        .where((s) => s.workId == cb.workId)
+        .map((s) => s.dates)
+        .nonNulls
+        .lastOrNull;
+    return queued == null ? cb : cb.withDates(queued);
+  }
+
+  /// [after], just updated from Chapter, without the phone's copy of a date
+  /// that was removed there since [before].
+  static Audiobook withoutRemovedDates(
+    Audiobook after,
+    ChapterBookDetails? before,
+  ) {
+    final now = after.chapterMatch;
+    if (before == null || now == null || before.workId != now.workId) {
+      return after;
+    }
+    final read = now.readingStatus == 'read';
+    final noStart =
+        (read || now.readingStatus == 'reading') &&
+        before.startedAt != null &&
+        now.startedAt == null;
+    final noFinish =
+        read && before.finishedAt != null && now.finishedAt == null;
+    if (!noStart && !noFinish) return after;
+    return after.copyWith(
+      clearDates: true,
+      startedAt: noStart ? null : after.startedAt,
+      finishedAt: noFinish ? null : after.finishedAt,
+    );
+  }
+
+  /// [after], just updated from Chapter, unread again when it was finished
+  /// and its read was deleted or a new one started there since [before].
+  static Audiobook withReadOfChapter(
+    Audiobook after,
+    ChapterBookDetails? before,
+  ) {
+    final now = after.chapterMatch;
+    final changedAt = now?.statusChangedAt;
+    final playedAt = after.lastPlayedAt;
+    if (!after.isCompleted ||
+        before == null ||
+        now == null ||
+        changedAt == null ||
+        before.workId != now.workId ||
+        before.readingStatus != 'read' ||
+        !const {'reading', 'wantToRead'}.contains(now.readingStatus) ||
+        playedAt != null && !changedAt.isAfter(playedAt)) {
+      return after;
+    }
+    return after.copyWith(
+      position: Duration.zero,
+      isCompleted: false,
+      completedChapters: const [],
+      clearLastPlayedAt: true,
+      clearPlaceBeforeJump: true,
+      clearDates: true,
+      // The places of the read before don't count for this one.
+      resetAt: changedAt,
+    );
+  }
+
+  /// Remembers that [s] changed its book's status in Chapter, so only changes
+  /// made there are taken for the reader's when next read.
+  void _statusSent(ListeningSession s) {
+    if (s.dates != null) return;
+    final status = s.deleteRead || s.markNotStarted
+        ? 'wantToRead'
+        : s.isCompleted
+        ? 'read'
+        : 'reading';
+    ChapterBookDetails sent(ChapterBookDetails cb) =>
+        cb.workId == s.workId && cb.readingStatus != status
+        ? cb.withStatus(status)
+        : cb;
+    _chapterBooks = _chapterBooks.map(sent).toList();
+    _books = [
+      for (final b in _books)
+        if (b.chapterMatch case final m? when m.workId == s.workId)
+          b.copyWith(chapterMatch: sent(m))
+        else
+          b,
+    ];
+  }
+
   List<ChapterBookDetails> get chapterBooks => List.unmodifiable(_chapterBooks);
 
   String get searchQuery => _searchQuery;
@@ -183,9 +493,9 @@ class LibraryController extends ChangeNotifier {
         case LibrarySortOrder.progress:
           return progressOf(b).fraction.compareTo(progressOf(a).fraction);
         case LibrarySortOrder.duration:
-          final aDur = a.effectiveDuration?.inMilliseconds ?? 0;
-          final bDur = b.effectiveDuration?.inMilliseconds ?? 0;
-          return bDur.compareTo(aDur);
+          final aDur = progressAcrossParts(a, _books).total?.inMilliseconds;
+          final bDur = progressAcrossParts(b, _books).total?.inMilliseconds;
+          return (bDur ?? 0).compareTo(aDur ?? 0);
       }
     });
 
@@ -193,8 +503,12 @@ class LibraryController extends ChangeNotifier {
   }
 
   Audiobook? get mostRecentInProgress {
+    // A recording left behind when another one finished the book isn't
+    // under way any more.
     final active =
-        _books.where((b) => !b.isCompleted && b.lastPlayedAt != null).toList()
+        withOneRecording(_books)
+            .where((b) => !b.isCompleted && b.lastPlayedAt != null)
+            .toList()
           ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
     if (active.isNotEmpty) return active.first;
     final withLastPlayed = _books.where((b) => b.lastPlayedAt != null).toList()
@@ -213,7 +527,14 @@ class LibraryController extends ChangeNotifier {
     final target = workId.trim();
     if (target.isEmpty) return null;
     for (final book in _books) {
-      if (book.chapterMatch?.workId == target) return book;
+      if (book.chapterMatch?.workId != target) continue;
+      if (book.chapterMatch?.recordingId == null) return book;
+      // Several recordings: the one being listened to.
+      final files = recordingInUse(recordingsOf(book, _books));
+      return files.firstWhere(
+        (f) => !f.isCompleted && f.chapterMatch?.workId == target,
+        orElse: () => files.first,
+      );
     }
     return null;
   }
@@ -264,8 +585,16 @@ class LibraryController extends ChangeNotifier {
       await _storage.saveSettings(_settings);
     }
     _books = await _storage.loadAudiobooks();
+    if (!_settings.missedChaptersRepaired) {
+      _books = _books.map((b) => b.withMissedChaptersFinished()).toList();
+      await _storage.saveAudiobooks(_books);
+      _settings = _settings.copyWith(missedChaptersRepaired: true);
+      await _storage.saveSettings(_settings);
+    }
     _chapterBooks = await _storage.loadChapterBooks();
     _listeningOutbox = await _storage.loadListeningOutbox();
+    _history = await _storage.loadListeningHistory();
+    unawaited(_applyTelemetry());
 
     if (_settings.audiobooksFolderPath == null ||
         _settings.audiobooksFolderPath!.isEmpty) {
@@ -286,13 +615,14 @@ class LibraryController extends ChangeNotifier {
     if (_settings.chapterMode != ChapterConnectionMode.disabled) {
       try {
         _chapterSession = await _chapterSync.currentSession(_settings);
+        await _rememberUser();
         notifyListeners();
+        // What was listened to without reaching Chapter goes first.
+        if (_chapterSession != null) unawaited(flushListeningOutbox());
         // Signed in: fetch Chapter's books now, so audiobooks linked to
         // Google Drive appear without a trip to Settings.
         if (_chapterSession != null && autoSyncChapter) {
           unawaited(syncWithChapter());
-        } else if (_chapterSession != null) {
-          unawaited(flushListeningOutbox());
         }
       } catch (_) {
         // Ignore startup session check errors until user opens sync.
@@ -327,8 +657,17 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _applyTelemetry() => telemetry.apply(
+    analytics: _settings.analyticsConsent,
+    crash: _settings.crashConsent,
+  );
+
   Future<void> updateSettings(AppSettings updated) async {
+    final consentChanged =
+        updated.analyticsConsent != _settings.analyticsConsent ||
+        updated.crashConsent != _settings.crashConsent;
     _settings = updated;
+    if (consentChanged) unawaited(_applyTelemetry());
     await _storage.saveSettings(_settings);
     notifyListeners();
   }
@@ -366,7 +705,14 @@ class LibraryController extends ChangeNotifier {
     _statusMessage = result.message;
 
     if (result.status == FolderScanStatus.success) {
-      var scanned = result.books;
+      // A scan takes a while: keep what was listened to (or reset) meanwhile.
+      var scanned = [
+        for (final book in result.books)
+          switch (findById(book.id)) {
+            final Audiobook now => book.withListeningOf(now),
+            null => book,
+          },
+      ];
       if (_chapterBooks.isNotEmpty) {
         scanned = ChapterBookMatcher.applyMatches(scanned, _chapterBooks);
       }
@@ -381,10 +727,94 @@ class LibraryController extends ChangeNotifier {
     return result;
   }
 
-  /// Pull to refresh: Chapter's books (and their Drive audiobooks) when
-  /// signed in, and the audiobooks folder when one is in use, without
-  /// asking for storage access on a phone that only streams.
-  Future<void> refreshLibrary() async {
+  /// Pulling a page down: what changed in Chapter, or its books when there
+  /// are none here yet.
+  Future<void> pullToRefresh() => _refreshNow().timeout(
+    pullLimit,
+    onTimeout: () {
+      _reached(false);
+    },
+  );
+
+  Future<void> _refreshNow() async {
+    if (_books.isEmpty &&
+        _chapterSession != null &&
+        _settings.chapterMode != ChapterConnectionMode.disabled) {
+      if (!_isSyncingChapter) await syncWithChapter();
+      return;
+    }
+    await refreshProgress();
+  }
+
+  /// What changed in Chapter about the books already here
+  /// (status, dates, rating, position). Finding new books is [syncLibrary].
+  Future<void> refreshProgress() async {
+    if (_chapterSession == null ||
+        _settings.chapterMode == ChapterConnectionMode.disabled ||
+        _isSyncingChapter) {
+      return;
+    }
+    _chapterError = null;
+    _isSyncingChapter = true;
+    notifyListeners();
+    try {
+      // What was listened to here first, so it isn't read back as older.
+      await flushListeningOutbox().timeout(_sendLimit);
+      final progress = await _chapterSync
+          .fetchProgress(_settings)
+          .timeout(_progressLimit);
+      _reached(true);
+      ChapterBookDetails updated(ChapterBookDetails cb) {
+        final p = progress[cb.workId];
+        return p == null ? cb : _withQueuedDates(cb.withProgress(p));
+      }
+
+      _chapterBooks = _chapterBooks.map(updated).toList();
+      final byWork = {for (final cb in _chapterBooks) cb.workId: cb};
+      ChapterBookDetails refreshed(ChapterBookDetails match) {
+        final id = match.recordingId;
+        final book = id == null ? null : byWork[match.workId];
+        return book != null && book.recordings.any((r) => r.id == id)
+            ? book.forRecording(id)
+            : updated(match);
+      }
+
+      _books = [
+        for (final b in _books)
+          b.chapterMatch == null
+              ? b
+              : withChapterProgress(
+                  withReadOfChapter(
+                    withoutRemovedDates(
+                      b.copyWith(chapterMatch: refreshed(b.chapterMatch!)),
+                      b.chapterMatch,
+                    ),
+                    b.chapterMatch,
+                  ),
+                  among: _books,
+                  before: b.chapterMatch,
+                ),
+      ];
+      await _storage.saveChapterBooks(_chapterBooks);
+      await _storage.saveAudiobooks(_books);
+      unawaited(_pushBooksSnapshot());
+    } catch (e) {
+      debugPrint('[ChapterSync] Refresh failed: $e');
+      _reached(false);
+      _chapterError = '$e';
+    } finally {
+      _isSyncingChapter = false;
+      notifyListeners();
+    }
+  }
+
+  /// The full sync, from Settings: Chapter's books (and their Drive
+  /// audiobooks) when signed in, and the audiobooks folder when one is in
+  /// use, without asking for storage access on a phone that only streams.
+  Future<void> syncLibrary() async {
+    // A streamed file may have been given chapters since it was last read.
+    _chaptersTried.clear();
+    _lengthsTried.clear();
     if (_chapterSession != null &&
         _settings.chapterMode != ChapterConnectionMode.disabled) {
       await syncWithChapter();
@@ -396,7 +826,16 @@ class LibraryController extends ChangeNotifier {
   Future<void> updateBook(Audiobook updated, {bool persist = true}) async {
     final idx = _books.indexWhere((b) => b.id == updated.id);
     if (idx < 0) return;
-    _books[idx] = updated;
+    final dated = updated.datedAfter(_books[idx], DateTime.now());
+    // A finished or restarted book has no half-heard chapters. Going back to
+    // the first chapter is not a restart: the book is still being played.
+    final startsOver =
+        dated.isCompleted || (!dated.hasStarted && dated.lastPlayedAt == null);
+    _books[idx] =
+        startsOver &&
+            (dated.chapterStops.isNotEmpty || dated.placeBeforeJump != null)
+        ? dated.copyWith(chapterStops: const [], clearPlaceBeforeJump: true)
+        : dated;
     notifyListeners();
     unawaited(_pushBooksSnapshot());
     if (persist) {
@@ -455,12 +894,15 @@ class LibraryController extends ChangeNotifier {
     }
     final sorted = nextSet.toList()..sort();
     await updateBook(
-      existing.copyWith(
-        completedChapters: sorted,
-        position: position ?? existing.position,
-        isCompleted: isCompleted ?? existing.isCompleted,
-        lastPlayedAt: lastPlayedAt ?? existing.lastPlayedAt,
-      ),
+      // Heard to the end, or put back: either way it starts over.
+      existing
+          .withoutChapterStops([...add, ...remove])
+          .copyWith(
+            completedChapters: sorted,
+            position: position ?? existing.position,
+            isCompleted: isCompleted ?? existing.isCompleted,
+            lastPlayedAt: lastPlayedAt ?? existing.lastPlayedAt,
+          ),
     );
   }
 
@@ -480,7 +922,12 @@ class LibraryController extends ChangeNotifier {
     lastPlayedAt: lastPlayedAt,
   );
 
-  Future<void> markBookFinished(String bookId) async {
+  /// [tellChapter] is off for all but one part of a book split across files:
+  /// Chapter records one finished read, not one per file.
+  Future<void> markBookFinished(
+    String bookId, {
+    bool tellChapter = true,
+  }) async {
     final existing = findById(bookId);
     if (existing == null) return;
     final now = DateTime.now();
@@ -491,6 +938,7 @@ class LibraryController extends ChangeNotifier {
       lastPlayedAt: now,
     );
     await updateBook(updated);
+    if (!tellChapter) return;
     unawaited(
       recordDirectSessionToChapter(
         book: updated,
@@ -504,15 +952,60 @@ class LibraryController extends ChangeNotifier {
     );
   }
 
-  Future<void> markBookNotStarted(String bookId) async {
+  /// Puts a book back to not started, here and (as Want to Read) in Chapter.
+  /// [Audiobook.resetAt] keeps Chapter's older progress from restoring it.
+  Future<void> markBookNotStarted(
+    String bookId, {
+    bool tellChapter = true,
+  }) async {
     final existing = findById(bookId);
     if (existing == null) return;
+    final now = DateTime.now();
     await updateBook(
       existing.copyWith(
         position: Duration.zero,
         isCompleted: false,
         completedChapters: const [],
         clearLastPlayedAt: true,
+        resetAt: now,
+      ),
+    );
+    final match = existing.chapterMatch;
+    if (!tellChapter || match == null) return;
+    await _tellChapterReset(existing.id, match.workId, deleteRead: false);
+  }
+
+  /// Deletes the latest read of [book] in Chapter. The phone's own part of it
+  /// is put away with [markBookNotStarted].
+  Future<void> deleteReadInChapter(Audiobook book) async {
+    final workId = audioPartsOf(
+      book,
+      _books,
+    ).map((p) => p.$2.chapterMatch?.workId).nonNulls.firstOrNull;
+    if (workId == null) return;
+    await _tellChapterReset(book.id, workId, deleteRead: true);
+  }
+
+  Future<void> _tellChapterReset(
+    String bookId,
+    String workId, {
+    required bool deleteRead,
+  }) async {
+    if (_settings.chapterMode == ChapterConnectionMode.disabled) return;
+    final now = DateTime.now();
+    await _enqueueForChapter(
+      ListeningSession(
+        id: newUuidV7(now: now),
+        eventId: newUuidV7(now: now),
+        bookId: bookId,
+        workId: workId,
+        startedAt: now,
+        endedAt: now,
+        activeDurationSec: 0,
+        startPositionSec: 0,
+        endPositionSec: 0,
+        markNotStarted: !deleteRead,
+        deleteRead: deleteRead,
       ),
     );
   }
@@ -571,6 +1064,9 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
+  /// Opens the Chapter app itself; false when it isn't installed.
+  Future<bool> openChapter() => _bridge.openChapter();
+
   Future<bool> openInChapter(String workId) => _bridge.openInChapter(workId);
 
   Future<void> connectWithChapter() async {
@@ -589,10 +1085,13 @@ class LibraryController extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      if (handoff.error != null && handoff.error!.isNotEmpty) {
+        // Chapter has no approval screen to show: signing in with the same
+        // Google account links the two just as well.
+        await signInChapterGoogle();
+        return;
+      }
       if (!handoff.approved) {
-        if (handoff.error != null && handoff.error!.isNotEmpty) {
-          _chapterError = handoff.error;
-        }
         _isSyncingChapter = false;
         notifyListeners();
         return;
@@ -649,7 +1148,8 @@ class LibraryController extends ChangeNotifier {
   /// Queues a finished listening session for Chapter and tries to write
   /// it (P39). Kept on disk until it's written, so listening offline or
   /// signed out reaches Chapter later; dropped if the book isn't on the
-  /// reader's Chapter shelf.
+  /// reader's Chapter shelf. For a book in several files, the times are those
+  /// in the whole book, and it is finished once every file is.
   Future<void> recordDirectSessionToChapter({
     required Audiobook book,
     required DateTime startedAt,
@@ -658,32 +1158,55 @@ class LibraryController extends ChangeNotifier {
     required Duration startPosition,
     required Duration endPosition,
     required bool isCompleted,
+    String? sessionId,
+    bool stillListening = false,
   }) async {
-    if (_settings.chapterMode == ChapterConnectionMode.disabled) return;
     final match = book.chapterMatch;
-    if (match == null) return;
-    final total = book.effectiveDuration?.inSeconds;
+    final place = PlaceInWholeBook(book, _books);
+    final total = place.total?.inSeconds;
+    final finished = isCompleted && place.othersFinished;
     int clampSec(Duration d) {
-      final sec = d.inSeconds < 0 ? 0 : d.inSeconds;
+      final sec = d.inSeconds < 0 ? 0 : (place.heardElsewhere + d).inSeconds;
       return total != null && total > 0 && sec > total ? total : sec;
     }
 
-    _listeningOutbox.add(
-      ListeningSession(
-        id: newUuidV7(now: startedAt),
-        eventId: newUuidV7(now: endedAt),
-        bookId: book.id,
-        workId: match.workId,
-        editionId: match.audiobookEditionId,
-        startedAt: startedAt,
-        endedAt: endedAt,
-        activeDurationSec: activeDurationSec,
-        startPositionSec: clampSec(startPosition),
-        endPositionSec: clampSec(endPosition),
-        totalDurationSec: total != null && total > 0 ? total : null,
-        isCompleted: isCompleted,
-      ),
+    final session = ListeningSession(
+      id: sessionId ?? newUuidV7(now: startedAt),
+      eventId: newUuidV7(now: endedAt),
+      bookId: book.id,
+      workId: match?.workId ?? '',
+      editionId: match?.audiobookEditionId,
+      editionPublisher: match?.recordingId == null ? null : match?.publisher,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      activeDurationSec: activeDurationSec,
+      startPositionSec: clampSec(startPosition),
+      endPositionSec: clampSec(endPosition),
+      totalDurationSec: total != null && total > 0 ? total : null,
+      isCompleted: finished,
+      stillListening: stillListening,
     );
+    if (finished) telemetry.event('audiobook_finished');
+    if (activeDurationSec > 0 && !stillListening) {
+      telemetry.event('listening_session');
+      _history.add(session);
+      if (_history.length > _historyLimit) {
+        _history.removeRange(0, _history.length - _historyLimit);
+      }
+      await _storage.saveListeningHistory(_history);
+      notifyListeners();
+    }
+    if (match == null ||
+        _settings.chapterMode == ChapterConnectionMode.disabled) {
+      return;
+    }
+    await _enqueueForChapter(session);
+  }
+
+  Future<void> _enqueueForChapter(ListeningSession session) async {
+    // A later word on the same listening says all the earlier ones did.
+    _listeningOutbox.removeWhere((s) => s.stillListening && s.id == session.id);
+    _listeningOutbox.add(session);
     if (_listeningOutbox.length > _outboxLimit) {
       _listeningOutbox.removeRange(0, _listeningOutbox.length - _outboxLimit);
     }
@@ -696,12 +1219,27 @@ class LibraryController extends ChangeNotifier {
   /// failure (kept for the next try); drops sessions for books no longer on
   /// the reader's shelf.
   Future<void> flushListeningOutbox() {
-    return _flushing ??= _flushOutbox().whenComplete(() => _flushing = null);
+    _sendAgain?.cancel();
+    _sendAgain = null;
+    if (_flushing case final sending?) {
+      // What was just queued may have come too late for this round.
+      _flushAgain = true;
+      return sending;
+    }
+    return _flushing = _flushOutbox().whenComplete(() {
+      _flushing = null;
+      final again = _flushAgain && _sendAgain == null;
+      _flushAgain = false;
+      return again ? flushListeningOutbox() : null;
+    });
   }
+
+  bool _flushAgain = false;
 
   Future<void> _flushOutbox() async {
     if (_settings.chapterMode == ChapterConnectionMode.disabled) return;
     var changed = false;
+    var failed = false;
     while (_listeningOutbox.isNotEmpty) {
       final next = _listeningOutbox.first;
       ListeningWriteResult result;
@@ -713,20 +1251,55 @@ class LibraryController extends ChangeNotifier {
       }
       if (result == ListeningWriteResult.written ||
           result == ListeningWriteResult.notOnShelf) {
-        _listeningOutbox.removeAt(0);
+        // By id: a later word may have taken its place meanwhile.
+        _listeningOutbox.removeWhere((s) => s.eventId == next.eventId);
+        _failedSends = 0;
+        _reached(true);
+        if (result == ListeningWriteResult.written) _statusSent(next);
         changed = true;
         continue;
       }
       if (result == ListeningWriteResult.failed) {
-        _listeningOutbox[0] = next.withAttempt();
+        final i = _listeningOutbox.indexWhere((s) => s.eventId == next.eventId);
+        if (i >= 0) _listeningOutbox[i] = next.withAttempt();
+        failed = true;
+        _reached(false);
         changed = true;
       }
       break;
     }
+    if (failed && !_disposed) _sendAgainLater();
     if (changed) {
       await _storage.saveListeningOutbox(_listeningOutbox);
+      await _storage.saveAudiobooks(_books);
       notifyListeners();
     }
+  }
+
+  /// Tries again by itself: after 15 seconds, then less and less often, at
+  /// least every five minutes.
+  void _sendAgainLater() {
+    final seconds = 15 * (1 << _failedSends.clamp(0, 5));
+    _failedSends++;
+    _sendAgain = Timer(
+      Duration(seconds: seconds.clamp(15, 300)),
+      () => unawaited(flushListeningOutbox()),
+    );
+  }
+
+  void _reached(bool chapter) {
+    if (_disposed || _chapterUnreachable == !chapter) return;
+    _chapterUnreachable = !chapter;
+    notifyListeners();
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _sendAgain?.cancel();
+    super.dispose();
   }
 
   Future<void> signInChapterEmulator() async {
@@ -784,6 +1357,29 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Keeps the signed-in reader's name and photo for when Prologue opens
+  /// without a connection.
+  Future<void> _rememberUser() async {
+    final session = _chapterSession;
+    if (session == null) return;
+    if (session.uid == _settings.chapterUserId &&
+        (session.email ?? _settings.chapterUserEmail) ==
+            _settings.chapterUserEmail &&
+        (session.displayName ?? _settings.chapterUserName) ==
+            _settings.chapterUserName &&
+        (session.photoUrl ?? _settings.chapterPhotoUrl) ==
+            _settings.chapterPhotoUrl) {
+      return;
+    }
+    _settings = _settings.copyWith(
+      chapterUserId: session.uid,
+      chapterUserEmail: session.email,
+      chapterUserName: session.displayName,
+      chapterPhotoUrl: session.photoUrl,
+    );
+    await _storage.saveSettings(_settings);
+  }
+
   DateTime? _lastResumeSync;
 
   /// [syncWithChapter] when the app comes back to the foreground, at most
@@ -817,11 +1413,18 @@ class LibraryController extends ChangeNotifier {
 
     try {
       _chapterSession ??= await _chapterSync.currentSession(_settings);
-      final fetched = await _chapterSync.fetchLibrary(_settings);
+      await _rememberUser();
+      // What was listened to here first, so it isn't read back as older.
+      await flushListeningOutbox().timeout(_sendLimit);
+      final fetched =
+          (await _chapterSync.fetchLibrary(_settings).timeout(_fetchLimit))
+              .map(_withQueuedDates)
+              .toList();
+      _reached(true);
       _chapterWarning = _chapterSync.lastSyncWarning;
       _chapterBooks = fetched;
       await _storage.saveChapterBooks(fetched);
-      await flushListeningOutbox();
+      final before = {for (final b in _books) b.id: b.chapterMatch};
 
       // Books Chapter's admin site links to Google Drive files. When the
       // catalogue couldn't be read, none are dropped.
@@ -836,15 +1439,25 @@ class LibraryController extends ChangeNotifier {
       _books = [..._books.where((b) => !b.isDrive), ...drive.books];
 
       if (_books.isNotEmpty) {
-        var matched = ChapterBookMatcher.applyMatches(_books, fetched);
+        var matched = [
+          for (final b in ChapterBookMatcher.applyMatches(_books, fetched))
+            withReadOfChapter(
+              withoutRemovedDates(b, before[b.id]),
+              before[b.id],
+            ),
+        ];
         // Pull newer audiobook progress from Chapter when available.
-        matched = matched.map(withChapterProgress).toList();
+        matched = [
+          for (final b in matched)
+            withChapterProgress(b, among: matched, before: before[b.id]),
+        ];
         _books = matched;
         await _storage.saveAudiobooks(_books);
         unawaited(_pushBooksSnapshot());
       }
     } catch (e, st) {
       debugPrint('[ChapterSync] Sync failed: $e\n$st');
+      _reached(false);
       _chapterError = '$e';
     } finally {
       _isSyncingChapter = false;
@@ -873,7 +1486,39 @@ class LibraryController extends ChangeNotifier {
   Future<void> readDriveChapters() => _readingChapters ??= _readDriveChapters()
       .whenComplete(() => _readingChapters = null);
 
+  /// Files whose length was looked for: once per app start, as chapters.
+  final _lengthsTried = <String>{};
+
+  /// Reads how long each file of the streamed books in several files is.
+  /// Chapter only knows the length of the whole recording.
+  Future<void> readPartLengths() async {
+    while (true) {
+      final book = _books
+          .where(
+            (b) =>
+                b.isDrive &&
+                b.duration == null &&
+                b.chapterMatch != null &&
+                b.chapterMatch!.driveFileIds.length > 1 &&
+                !_lengthsTried.contains(b.driveFileId),
+          )
+          .firstOrNull;
+      if (book == null) return;
+      _lengthsTried.add(book.driveFileId!);
+      try {
+        final length = await _driveDownloads.readLength(book.driveFileId!);
+        final current = findById(book.id);
+        if (length != null && current != null && current.duration == null) {
+          await updateBook(current.copyWith(duration: length));
+        }
+      } catch (e) {
+        debugPrint('[Drive] Could not read a length: $e');
+      }
+    }
+  }
+
   Future<void> _readDriveChapters() async {
+    await readPartLengths();
     while (true) {
       final book = _books
           .where(
@@ -900,7 +1545,7 @@ class LibraryController extends ChangeNotifier {
         if (chapters.isNotEmpty &&
             current != null &&
             current.chapters.isEmpty) {
-          await updateBook(current.copyWith(chapters: chapters));
+          await updateBook(current.withChapters(chapters));
         }
       } catch (e) {
         debugPrint('[Drive] Could not read chapters of $fileId: $e');
@@ -913,17 +1558,80 @@ class LibraryController extends ChangeNotifier {
 
   /// [book] with Chapter's audiobook progress when it's newer and further on
   /// than the position here: the same time (4 h 37 min), on any edition.
+  /// [among] holds the other files of a book split across several.
   @visibleForTesting
-  static Audiobook withChapterProgress(Audiobook book) {
+  static Audiobook withChapterProgress(
+    Audiobook book, {
+    Iterable<Audiobook> among = const [],
+    ChapterBookDetails? before,
+  }) {
     final cb = book.chapterMatch;
     if (cb == null || book.isCompleted) return book;
+    // Read in Chapter finishes one recording: the main one, unless the
+    // reader has listened to another.
+    final readHere =
+        cb.recordingId == null ||
+        cb.isMainRecording &&
+            !recordingsOf(
+              book,
+              among,
+            ).skip(1).any((r) => r.any((f) => f.hasStarted));
+    // Marked read in Chapter since [before], after the last listen here:
+    // finished, wherever that listen had got to.
+    final playedAt = book.lastPlayedAt;
+    if (readHere &&
+        before != null &&
+        before.workId == cb.workId &&
+        before.readingStatus != 'read' &&
+        cb.readingStatus == 'read' &&
+        playedAt != null &&
+        (cb.statusChangedAt?.isAfter(playedAt) ?? false)) {
+      return book.copyWith(
+        position: book.effectiveDuration ?? book.position,
+        isCompleted: true,
+        completedChapters: List.generate(book.chapters.length, (i) => i),
+        clearPlaceBeforeJump: true,
+      );
+    }
+    Audiobook finishedIfAtEnd(Audiobook b) =>
+        _finishedIfAtEnd(b, readCounts: readHere);
     final recordedAt = cb.audioProgressRecordedAt;
-    if (recordedAt == null || cb.audioProgressSec == null) {
-      return _finishedIfAtEnd(book);
+    // Finished in Chapter after its last saved place, and not started here:
+    // that place is no longer where the reader is.
+    final changedAt = cb.statusChangedAt;
+    if (!book.isInProgress &&
+        changedAt != null &&
+        !(recordedAt?.isAfter(changedAt) ?? false)) {
+      final done = finishedIfAtEnd(book);
+      if (done.isCompleted) return done;
+    }
+    final resetAt = book.resetAt;
+    final beforeReset =
+        recordedAt != null && resetAt != null && !recordedAt.isAfter(resetAt);
+    if (recordedAt == null || cb.audioProgressSec == null || beforeReset) {
+      return finishedIfAtEnd(book);
     }
     // The same time in this file as logged in Chapter, kept within it.
     final length = book.effectiveDuration;
-    final logged = Duration(seconds: cb.audioProgressSec!);
+    final place = PlaceInWholeBook(book, among);
+    final inWhole = Duration(seconds: cb.audioProgressSec!);
+    final logged = inWhole - place.before;
+    // Our own report of how much was heard: not a place to move to.
+    final heard = place.heardElsewhere + book.heardAt(book.position);
+    if ((inWhole - heard).abs() < const Duration(seconds: 2) ||
+        logged <= Duration.zero) {
+      return finishedIfAtEnd(book);
+    }
+    // Listened on into a later file: this one is done.
+    if (!place.isLast && length != null && logged > length) {
+      return book.copyWith(
+        position: length,
+        isCompleted: true,
+        completedChapters: List.generate(book.chapters.length, (i) => i),
+        lastPlayedAt: recordedAt,
+        clearPlaceBeforeJump: true,
+      );
+    }
     final remotePos =
         length != null && length > Duration.zero && logged > length
         ? length
@@ -940,22 +1648,23 @@ class LibraryController extends ChangeNotifier {
       final before = book.chapters.isEmpty
           ? const <int>[]
           : List<int>.generate(book.chapterIndexAt(pos), (i) => i);
-      return _finishedIfAtEnd(
+      return finishedIfAtEnd(
         book.copyWith(
           position: pos,
           lastPlayedAt: recordedAt,
+          clearPlaceBeforeJump: !fromChapter,
           completedChapters: {...book.completedChapters, ...before}.toList()
             ..sort(),
         ),
       );
     }
-    return _finishedIfAtEnd(book);
+    return finishedIfAtEnd(book);
   }
 
   /// [book] marked finished when Chapter has it as read, or when its
   /// position is at its end, as when Chapter's progress is a listen that
   /// reached the last minute.
-  static Audiobook _finishedIfAtEnd(Audiobook book) {
+  static Audiobook _finishedIfAtEnd(Audiobook book, {bool readCounts = true}) {
     if (book.isCompleted) return book;
     // Read in Chapter and not being listened to here: finished. A listen
     // in progress here (a re-listen) is left alone.
@@ -963,8 +1672,15 @@ class LibraryController extends ChangeNotifier {
     final atEnd =
         length != null &&
         length > Duration.zero &&
-        book.position >= length - const Duration(minutes: 1);
-    if (book.chapterMatch?.readingStatus?.toLowerCase() == 'read' &&
+        (book.placeBeforeJump ?? book.position) >=
+            length - const Duration(minutes: 1);
+    final match = book.chapterMatch;
+    final resetAt = book.resetAt;
+    final readBeforeReset =
+        resetAt != null && !(match?.statusChangedAt?.isAfter(resetAt) ?? false);
+    if (readCounts &&
+        match?.readingStatus?.toLowerCase() == 'read' &&
+        !readBeforeReset &&
         (!book.isInProgress || atEnd)) {
       return book.copyWith(isCompleted: true);
     }
@@ -1015,11 +1731,13 @@ class LibraryController extends ChangeNotifier {
         );
         updated = updated.copyWith(
           duration: tags.duration,
-          chapters: tags.chapters.isNotEmpty ? tags.chapters : null,
           bitrate: tags.bitrate,
           sampleRate: tags.sampleRate,
           coverPath: tags.coverPath,
         );
+        if (tags.chapters.isNotEmpty) {
+          updated = updated.withChapters(tags.chapters);
+        }
       } catch (e) {
         debugPrint('[Drive] Could not read tags of $bookId: $e');
       }
@@ -1027,6 +1745,7 @@ class LibraryController extends ChangeNotifier {
     } catch (e) {
       debugPrint('[Drive] Download of $bookId failed: $e');
       _downloadError = '$e';
+      _downloadErrorBook = bookId;
     } finally {
       _downloads.remove(bookId);
       notifyListeners();

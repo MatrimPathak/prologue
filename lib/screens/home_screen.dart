@@ -1,25 +1,32 @@
-import '../models/audio_parts.dart';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/audio_parts.dart';
 import '../models/audiobook.dart';
+import '../services/listening_stats.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
+import '../state/stats_controller.dart';
 import '../theme/chapter_theme.dart';
 import '../theme/chapter_tokens.dart';
 import '../theme/chapter_typography.dart';
 import '../theme/cover_palette.dart';
+import '../widgets/pull_to_refresh.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/chapter_components.dart';
+import '../widgets/insight_charts.dart';
 import '../widgets/library_empty_state.dart';
+import '../widgets/recordings.dart';
 import 'book_detail_screen.dart';
+import 'insights_screen.dart';
 import 'player_screen.dart';
 
 /// Home tab matching Chapter's editorial Home screen: greeting header,
 /// Continue Listening hero card with blurred cover backdrop, Also Listening,
-/// Continue Your Series, and library listening stats.
-class HomeScreen extends StatelessWidget {
+/// Continue Your Series, library listening stats, and the week's listening.
+class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.onOpenSearch,
@@ -32,9 +39,24 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onOpenSettings;
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<StatsController>().refresh());
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryController>();
     final player = context.watch<PlayerController>();
+    final insights = context.watch<StatsController>();
+    final now = DateTime.now();
     final textTheme = Theme.of(context).textTheme;
 
     final userEmail =
@@ -43,7 +65,7 @@ class HomeScreen extends StatelessWidget {
     final firstName = (rawName != null && rawName.isNotEmpty)
         ? rawName.split(RegExp(r'\s+')).first
         : null;
-    final hour = DateTime.now().hour;
+    final hour = now.hour;
     final greetingBase = hour < 12
         ? 'Good morning'
         : hour < 18
@@ -69,6 +91,12 @@ class HomeScreen extends StatelessWidget {
           );
     final featured =
         activeBook ?? library.mostRecentInProgress ?? allBooks.firstOrNull;
+    // With the recording last listened to picked, so Play goes on with it.
+    void openFeatured() => BookDetailScreen.open(
+      context,
+      bookId: featured!.id,
+      picked: !library.asksForRecording(featured),
+    );
     final alsoListening = [
       for (final b in inProgress)
         if (b.id != featured?.id) b,
@@ -99,9 +127,21 @@ class HomeScreen extends StatelessWidget {
           tinted: true,
           child: ContinueListeningCard(
             book: featured,
-            whole: audioPartsOf(featured, library.allBooks).length > 1
-                ? library.progressOf(featured)
+            whole:
+                audioPartsOf(featured, library.allBooks).length > 1 ||
+                    library.recordingsFor(featured).length > 1
+                ? progressOfBook(
+                    featured,
+                    library.allBooks,
+                    liveFraction: player.currentBookId == featured.id
+                        ? featured.progressAt(
+                            player.position,
+                            total: player.duration,
+                          )
+                        : null,
+                  )
                 : null,
+            editions: recordingsUnderWay(featured, library, player),
             isPlaying: player.currentBookId == featured.id && player.isPlaying,
             positionOverride: player.currentBookId == featured.id
                 ? player.position
@@ -112,16 +152,9 @@ class HomeScreen extends StatelessWidget {
             chapterTitle: player.currentBookId == featured.id
                 ? player.currentChapter?.title
                 : null,
-            onTap: () => BookDetailScreen.open(context, bookId: featured.id),
-            onSecondary: () =>
-                BookDetailScreen.open(context, bookId: featured.id),
-            onTogglePlay: () async {
-              if (player.currentBookId == featured.id) {
-                await player.togglePlayPause();
-              } else {
-                await player.openAndPlay(featured);
-              }
-            },
+            onTap: openFeatured,
+            onSecondary: openFeatured,
+            onTogglePlay: () => togglePlayFromList(context, featured),
           ),
         ),
       ],
@@ -171,12 +204,20 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
       ],
+      if (insights.isLoaded && !insights.stats.isEmpty)
+        WeekCard(
+          key: const Key('week-card'),
+          today: DateTime(now.year, now.month, now.day),
+          streak: insights.stats.streaks(dayKey(now)).current,
+          secondsOn: (day) => insights.stats.secondsOn(dayKey(day)),
+          onOpen: () => InsightsScreen.open(context),
+        ),
     ];
 
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: library.refreshLibrary,
+          onRefresh: () => refreshByPull(context, also: insights.refresh),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
@@ -207,7 +248,7 @@ class HomeScreen extends StatelessWidget {
                           IconButton(
                             tooltip: 'Search library',
                             icon: const Icon(Icons.search_rounded),
-                            onPressed: onOpenSearch,
+                            onPressed: widget.onOpenSearch,
                           ),
                         ],
                       ),
@@ -217,10 +258,14 @@ class HomeScreen extends StatelessWidget {
                         runSpacing: ChapterSpacing.xs,
                         children: [
                           ChapterPill(
-                            icon: userEmail != null
+                            icon: library.chapterUnreachable
+                                ? Icons.cloud_off_outlined
+                                : userEmail != null
                                 ? Icons.cloud_done_outlined
                                 : Icons.headphones_rounded,
-                            label: userEmail != null
+                            label: library.chapterUnreachable
+                                ? "Can't reach Chapter · listening saved here"
+                                : userEmail != null
                                 ? 'Chapter linked · ${library.matchedChapterCount} matched'
                                 : 'Local audiobooks',
                           ),
@@ -253,7 +298,7 @@ class HomeScreen extends StatelessWidget {
                   hasScrollBody: false,
                   child: LibraryEmptyState(
                     library: library,
-                    onOpenSettings: onOpenSettings ?? () {},
+                    onOpenSettings: widget.onOpenSettings ?? () {},
                   ),
                 )
               else
@@ -322,66 +367,58 @@ class _HorizontalBookRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final rowHeight = 160.0 + (78.0 * textScale.clamp(1.0, 2.2));
     final library = context.read<LibraryController>();
     BookProgress whole(Audiobook b) => library.progressOf(b);
     final colors = context.chapterColors;
     final textTheme = Theme.of(context).textTheme;
 
-    return SizedBox(
-      height: rowHeight,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: books.length,
-        separatorBuilder: (_, _) => const SizedBox(width: ChapterSpacing.lg),
-        itemBuilder: (context, index) {
-          final book = books[index];
-          return InkWell(
-            borderRadius: BorderRadius.circular(ChapterRadius.sm),
-            onTap: () => onTap(book),
-            child: SizedBox(
+    Widget tile(Audiobook book) => InkWell(
+      borderRadius: BorderRadius.circular(ChapterRadius.sm),
+      onTap: () => onTap(book),
+      child: SizedBox(
+        width: 112,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
               width: 112,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 112,
-                    height: 112,
-                    child: BookCover(
-                      book: book,
-                      size: 112,
-                      borderRadius: ChapterRadius.cover,
-                    ),
-                  ),
-                  if (whole(book).fraction > 0) ...[
-                    const SizedBox(height: ChapterSpacing.sm),
-                    ChapterProgressBar(
-                      fraction: whole(book).fraction,
-                      height: 3,
-                    ),
-                  ],
-                  const SizedBox(height: ChapterSpacing.sm),
-                  Text(
-                    book.displayTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleSmall,
-                  ),
-                  Text(
-                    book.displayAuthor,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.inkMuted,
-                    ),
-                  ),
-                ],
+              height: 112,
+              child: BookCover(
+                book: book,
+                size: 112,
+                borderRadius: ChapterRadius.cover,
               ),
             ),
-          );
-        },
+            if (whole(book).fraction > 0) ...[
+              const SizedBox(height: ChapterSpacing.sm),
+              ChapterProgressBar(fraction: whole(book).fraction, height: 3),
+            ],
+            const SizedBox(height: ChapterSpacing.sm),
+            Text(
+              book.displayTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.titleSmall,
+            ),
+            Text(
+              book.displayAuthor,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(color: colors.inkMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // As tall as its tallest book, so no gap is left below the row.
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: ChapterSpacing.lg,
+        children: [for (final book in books) tile(book)],
       ),
     );
   }

@@ -77,6 +77,7 @@ class MainActivity : AudioServiceActivity() {
                 initialLink = null
                 result.success(link)
             }
+            "openChapter" -> result.success(openChapter())
             "openInChapter" -> result.success(openInChapter(call.argument<String>("workId").orEmpty()))
             "requestChapterAuth" -> requestChapterAuth(call.argument<String>("packageName"), result)
             "updateBridgeSnapshots" -> {
@@ -85,6 +86,18 @@ class MainActivity : AudioServiceActivity() {
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /** Brings the Chapter app to the front; false when it isn't installed. */
+    private fun openChapter(): Boolean {
+        val launch = findInstalledChapterPackage()
+            ?.let { packageManager.getLaunchIntentForPackage(it) } ?: return false
+        return try {
+            startActivity(launch)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

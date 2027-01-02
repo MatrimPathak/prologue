@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart'
-    show LicenseEntryWithLineBreaks, LicenseRegistry;
+    show LicenseEntryWithLineBreaks, LicenseRegistry, PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:provider/provider.dart';
@@ -12,10 +12,14 @@ import 'screens/main_shell.dart';
 import 'services/audio_player_service.dart';
 import 'services/chapter_sync_service.dart';
 import 'services/library_scanner_service.dart';
+import 'services/drive_audio_service.dart';
 import 'services/metadata_service.dart';
+import 'services/prologue_bridge_service.dart';
 import 'services/storage_service.dart';
+import 'services/telemetry_service.dart';
 import 'state/library_controller.dart';
 import 'state/player_controller.dart';
+import 'state/stats_controller.dart';
 import 'theme/chapter_theme.dart';
 
 Future<void> main() async {
@@ -54,6 +58,16 @@ Future<void> main() async {
   );
   final chapterSync = ChapterSyncService();
   final engine = JustAudioPlayerEngine(handler: audioHandler);
+  final telemetry = FirebaseTelemetryService();
+  final showError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    showError?.call(details);
+    telemetry.error(details.exception, details.stack);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    telemetry.error(error, stack);
+    return false; // still printed as before
+  };
 
   runApp(
     PrologueApp(
@@ -61,6 +75,7 @@ Future<void> main() async {
       scanner: scanner,
       chapterSync: chapterSync,
       engine: engine,
+      telemetry: telemetry,
     ),
   );
 }
@@ -72,6 +87,9 @@ class PrologueApp extends StatefulWidget {
     required this.scanner,
     required this.chapterSync,
     required this.engine,
+    this.telemetry = const TelemetryService(),
+    this.bridge,
+    this.driveDownloads,
     this.autoScanOnInit = true,
     this.initialTab = 0,
   });
@@ -80,6 +98,13 @@ class PrologueApp extends StatefulWidget {
   final LibraryScannerService scanner;
   final ChapterSyncService chapterSync;
   final AudiobookPlayerEngine engine;
+  final TelemetryService telemetry;
+
+  /// How it talks to the Chapter app; a fake one in tests.
+  final PrologueBridgeService? bridge;
+
+  /// How it saves streamed books on the phone; a fake one in tests.
+  final DriveDownloadService? driveDownloads;
   final bool autoScanOnInit;
   final int initialTab;
 
@@ -90,6 +115,7 @@ class PrologueApp extends StatefulWidget {
 class _PrologueAppState extends State<PrologueApp> {
   late final LibraryController _libraryController;
   late final PlayerController _playerController;
+  late final StatsController _statsController;
 
   @override
   void initState() {
@@ -98,6 +124,14 @@ class _PrologueAppState extends State<PrologueApp> {
       storage: widget.storage,
       scanner: widget.scanner,
       chapterSync: widget.chapterSync,
+      telemetry: widget.telemetry,
+      bridge: widget.bridge,
+      driveDownloads: widget.driveDownloads,
+    );
+    _statsController = StatsController(
+      storage: widget.storage,
+      chapterSync: widget.chapterSync,
+      library: _libraryController,
     );
     _playerController = PlayerController(
       engine: widget.engine,
@@ -109,6 +143,7 @@ class _PrologueAppState extends State<PrologueApp> {
   @override
   void dispose() {
     _playerController.dispose();
+    _statsController.dispose();
     _libraryController.dispose();
     super.dispose();
   }
@@ -119,6 +154,7 @@ class _PrologueAppState extends State<PrologueApp> {
       providers: [
         ChangeNotifierProvider.value(value: _libraryController),
         ChangeNotifierProvider.value(value: _playerController),
+        ChangeNotifierProvider.value(value: _statsController),
       ],
       child: Selector<LibraryController, ThemePreference>(
         selector: (_, library) => library.settings.themePreference,

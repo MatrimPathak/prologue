@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../services/prologue_bridge_service.dart';
 import '../state/library_controller.dart';
 import '../state/player_controller.dart';
+import '../utils/scroll_to_top.dart';
 import '../widgets/chapter_components.dart';
 import '../widgets/mini_player_bar.dart';
 import 'home_screen.dart';
@@ -30,6 +31,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   StreamSubscription<PrologueDeepLink>? _linkSub;
   PrologueDeepLink? _pendingDeepLink;
   bool _checkedInitialLink = false;
+  final _pages = GlobalKey();
 
   @override
   void initState() {
@@ -63,6 +65,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(context.read<LibraryController>().syncOnResume());
+    } else if (state == AppLifecycleState.paused) {
+      // Maybe on the way to Chapter: it shows what is playing, and where.
+      unawaited(context.read<PlayerController>().sendPlace());
     }
   }
 
@@ -122,6 +127,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       },
       child: Scaffold(
         body: IndexedStack(
+          key: _pages,
           index: _selectedIndex,
           children: [
             HomeScreen(
@@ -141,7 +147,13 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
             MiniPlayerBar(resumeBook: resumeBook),
             ChapterNavBar(
               selectedIndex: _selectedIndex,
-              onSelected: (index) => setState(() => _selectedIndex = index),
+              onSelected: (index) {
+                if (index != _selectedIndex) {
+                  setState(() => _selectedIndex = index);
+                } else if (_pages.currentContext case final pages?) {
+                  scrollPageToTop(pages);
+                }
+              },
               items: const [
                 ChapterNavItem(
                   label: 'Home',

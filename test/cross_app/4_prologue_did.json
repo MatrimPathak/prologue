@@ -1,0 +1,1501 @@
+{
+  "finished": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "read",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2027-01-01T08:16:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798791360000:00000:prologue",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798791360000:00000:prologue",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2",
+        "activeReadThroughId": "001798790415000:00000:prologue"
+      },
+      "activeReadThroughId": "prologue-1"
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "readThroughs/prologue-1": {
+      "workId": "01a2319f-dcc",
+      "ordinal": 1,
+      "startedAt": "2027-01-01T08:00:15.000Z",
+      "outcome": "finished",
+      "fieldClock": {
+        "workId": "001798790415000:00000:prologue",
+        "ordinal": "001798790415000:00000:prologue",
+        "startedAt": "001798790415000:00000:prologue",
+        "outcome": "001798791360000:00000:prologue",
+        "finishedAt": "001798791360000:00000:prologue"
+      },
+      "finishedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "progressEvents/prologue-2": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:00:15.000Z"
+    },
+    "progressEvents/prologue-4": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 48692
+      },
+      "fraction": 0.9999794631671903,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "progressEvents/prologue-5": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "finished"
+      },
+      "fraction": 1.0,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "sessions/prologue-3": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:00:00.000Z",
+      "endedAt": "2027-01-01T08:16:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 960,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 48693
+      },
+      "startFraction": 0.0,
+      "endFraction": 1.0,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    }
+  },
+  "listened again": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2027-01-01T08:16:15.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798791375000:00000:prologue",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798791375000:00000:prologue",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2",
+        "activeReadThroughId": "001798791375000:00000:prologue"
+      },
+      "activeReadThroughId": "prologue-6"
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "readThroughs/prologue-1": {
+      "workId": "01a2319f-dcc",
+      "ordinal": 1,
+      "startedAt": "2027-01-01T08:00:15.000Z",
+      "outcome": "finished",
+      "fieldClock": {
+        "workId": "001798790415000:00000:prologue",
+        "ordinal": "001798790415000:00000:prologue",
+        "startedAt": "001798790415000:00000:prologue",
+        "outcome": "001798791360000:00000:prologue",
+        "finishedAt": "001798791360000:00000:prologue"
+      },
+      "finishedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "readThroughs/prologue-6": {
+      "workId": "01a2319f-dcc",
+      "ordinal": 2,
+      "startedAt": "2027-01-01T08:16:15.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798791375000:00000:prologue",
+        "ordinal": "001798791375000:00000:prologue",
+        "startedAt": "001798791375000:00000:prologue",
+        "outcome": "001798791375000:00000:prologue"
+      }
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "progressEvents/prologue-2": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:00:15.000Z"
+    },
+    "progressEvents/prologue-4": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 48692
+      },
+      "fraction": 0.9999794631671903,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "progressEvents/prologue-5": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "finished"
+      },
+      "fraction": 1.0,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-3",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "progressEvents/prologue-7": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-6",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-8",
+      "recordedAt": "2027-01-01T08:16:15.000Z"
+    },
+    "progressEvents/prologue-9": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-6",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 120
+      },
+      "fraction": 0.0024644199371572917,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-8",
+      "recordedAt": "2027-01-01T08:18:00.000Z"
+    },
+    "sessions/prologue-3": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-1",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:00:00.000Z",
+      "endedAt": "2027-01-01T08:16:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 960,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 48693
+      },
+      "startFraction": 0.0,
+      "endFraction": 1.0,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    },
+    "sessions/prologue-8": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-6",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:16:00.000Z",
+      "endedAt": "2027-01-01T08:18:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 120,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 120
+      },
+      "startFraction": 0.0,
+      "endFraction": 0.0024644199371572917,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    }
+  },
+  "read deleted": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "wantToRead",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2027-01-01T08:16:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798791360000:00001:prologue",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798791360000:00001:prologue",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2",
+        "activeReadThroughId": "001798791360000:00001:prologue"
+      },
+      "activeReadThroughId": null
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "readThroughs/prologue-10": {
+      "workId": null,
+      "ordinal": 1,
+      "startedAt": null,
+      "outcome": "abandoned",
+      "fieldClock": {
+        "workId": "001798791360000:00001:prologue",
+        "ordinal": "001798790415000:00000:prologue",
+        "startedAt": "001798791360000:00001:prologue",
+        "outcome": "001798791360000:00001:prologue",
+        "finishedAt": "001798791360000:00001:prologue"
+      },
+      "finishedAt": null
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "progressEvents/prologue-11": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-10",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-12",
+      "recordedAt": "2027-01-01T08:00:15.000Z"
+    },
+    "progressEvents/prologue-13": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-10",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 48692
+      },
+      "fraction": 0.9999794631671903,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-12",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "progressEvents/prologue-14": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-10",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "finished"
+      },
+      "fraction": 1.0,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-12",
+      "recordedAt": "2027-01-01T08:16:00.000Z"
+    },
+    "sessions/prologue-12": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-10",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:00:00.000Z",
+      "endedAt": "2027-01-01T08:16:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 960,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 48693
+      },
+      "startFraction": 0.0,
+      "endFraction": 1.0,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    }
+  },
+  "not started": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "wantToRead",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2027-01-01T10:02:15.091078Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798790580000:00000:prologue",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798790580000:00000:prologue",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2",
+        "activeReadThroughId": "001798790415000:00000:prologue"
+      },
+      "activeReadThroughId": "prologue-15"
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "readThroughs/prologue-15": {
+      "workId": "01a2319f-dcc",
+      "ordinal": 1,
+      "startedAt": "2027-01-01T08:00:15.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798790415000:00000:prologue",
+        "ordinal": "001798790415000:00000:prologue",
+        "startedAt": "001798790415000:00000:prologue",
+        "outcome": "001798790415000:00000:prologue"
+      }
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "progressEvents/prologue-16": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-15",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-17",
+      "recordedAt": "2027-01-01T08:00:15.000Z"
+    },
+    "progressEvents/prologue-18": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-15",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 180
+      },
+      "fraction": 0.0036966299057359375,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-17",
+      "recordedAt": "2027-01-01T08:03:00.000Z"
+    },
+    "sessions/prologue-17": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-15",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:00:00.000Z",
+      "endedAt": "2027-01-01T08:03:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 180,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 180
+      },
+      "startFraction": 0.0,
+      "endFraction": 0.0036966299057359375,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    }
+  },
+  "two recordings": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2027-01-01T08:00:15.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798790415000:00000:prologue",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798790415000:00000:prologue",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2",
+        "activeReadThroughId": "001798790415000:00000:prologue"
+      },
+      "activeReadThroughId": "prologue-19"
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "userEditions/dcc-cast": {
+      "workId": "01a2319f-dcc",
+      "owned": true,
+      "format": "audiobook",
+      "audioDurationSec": 36000,
+      "publisher": "Full Cast",
+      "fieldClock": {
+        "workId": "001798791900000:00000:prologue",
+        "owned": "001798791900000:00000:prologue",
+        "format": "001798791900000:00000:prologue",
+        "audioDurationSec": "001798791900000:00000:prologue",
+        "publisher": "001798791900000:00000:prologue"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "readThroughs/prologue-19": {
+      "workId": "01a2319f-dcc",
+      "ordinal": 1,
+      "startedAt": "2027-01-01T08:00:15.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798790415000:00000:prologue",
+        "ordinal": "001798790415000:00000:prologue",
+        "startedAt": "001798790415000:00000:prologue",
+        "outcome": "001798790415000:00000:prologue"
+      }
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "progressEvents/prologue-20": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 15
+      },
+      "fraction": 0.00030805249214466146,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-21",
+      "recordedAt": "2027-01-01T08:00:15.000Z"
+    },
+    "progressEvents/prologue-22": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 315
+      },
+      "fraction": 0.006469102335037891,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-21",
+      "recordedAt": "2027-01-01T08:05:15.000Z"
+    },
+    "progressEvents/prologue-23": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-audio",
+      "position": {
+        "type": "audio",
+        "seconds": 600
+      },
+      "fraction": 0.012322099685786458,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-21",
+      "recordedAt": "2027-01-01T08:10:00.000Z"
+    },
+    "progressEvents/prologue-24": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 17999
+      },
+      "fraction": 0.4999722222222222,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-25",
+      "recordedAt": "2027-01-01T08:25:00.000Z"
+    },
+    "progressEvents/prologue-26": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 18000
+      },
+      "fraction": 0.5,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-25",
+      "recordedAt": "2027-01-01T08:25:00.000Z"
+    },
+    "progressEvents/prologue-27": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 18015
+      },
+      "fraction": 0.5004166666666666,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-28",
+      "recordedAt": "2027-01-01T08:25:15.000Z"
+    },
+    "progressEvents/prologue-29": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 18315
+      },
+      "fraction": 0.50875,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-28",
+      "recordedAt": "2027-01-01T08:30:15.000Z"
+    },
+    "progressEvents/prologue-30": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 18615
+      },
+      "fraction": 0.5170833333333333,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-28",
+      "recordedAt": "2027-01-01T08:35:15.000Z"
+    },
+    "progressEvents/prologue-31": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 18915
+      },
+      "fraction": 0.5254166666666666,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-28",
+      "recordedAt": "2027-01-01T08:40:15.000Z"
+    },
+    "progressEvents/prologue-32": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "position": {
+        "type": "audio",
+        "seconds": 19200
+      },
+      "fraction": 0.5333333333333333,
+      "isApproximate": false,
+      "source": "session",
+      "sessionId": "prologue-28",
+      "recordedAt": "2027-01-01T08:45:00.000Z"
+    },
+    "sessions/prologue-21": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-audio",
+      "startedAt": "2027-01-01T08:00:00.000Z",
+      "endedAt": "2027-01-01T08:10:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 600,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 600
+      },
+      "startFraction": 0.0,
+      "endFraction": 0.012322099685786458,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    },
+    "sessions/prologue-25": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "startedAt": "2027-01-01T08:10:00.000Z",
+      "endedAt": "2027-01-01T08:25:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 900,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 0
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 18000
+      },
+      "startFraction": 0.0,
+      "endFraction": 0.5,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    },
+    "sessions/prologue-28": {
+      "workId": "01a2319f-dcc",
+      "readThroughId": "prologue-19",
+      "editionId": "dcc-cast",
+      "startedAt": "2027-01-01T08:25:00.000Z",
+      "endedAt": "2027-01-01T08:45:00.000Z",
+      "plannedDurationSec": 0,
+      "activeDurationSec": 1200,
+      "pauses": [],
+      "startPosition": {
+        "type": "audio",
+        "seconds": 18000
+      },
+      "endPosition": {
+        "type": "audio",
+        "seconds": 19200
+      },
+      "startFraction": 0.5,
+      "endFraction": 0.5333333333333333,
+      "localDate": "2027-01-01",
+      "tzOffsetMin": 330,
+      "completion": "completed",
+      "clockAdjusted": false
+    }
+  },
+  "goal": {
+    "library/01a2319f-unravel": {
+      "title": "Unravel Me",
+      "subtitle": null,
+      "authorNames": [
+        "Tahereh Mafi"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "reading",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "unravel-audio",
+      "activeReadThroughId": "chapter-1",
+      "fieldClock": {
+        "title": "001798740000000:00000:chapter-2",
+        "subtitle": "001798740000000:00000:chapter-2",
+        "authorNames": "001798740000000:00000:chapter-2",
+        "coverUrl": "001798740000000:00000:chapter-2",
+        "pageCount": "001798740000000:00000:chapter-2",
+        "seriesId": "001798740000000:00000:chapter-2",
+        "seriesName": "001798740000000:00000:chapter-2",
+        "seriesPosition": "001798740000000:00000:chapter-2",
+        "genres": "001798740000000:00000:chapter-2",
+        "firstPublishedYear": "001798740000000:00000:chapter-2",
+        "status": "001798740000000:00000:chapter-2",
+        "addedAt": "001798740000000:00000:chapter-2",
+        "statusChangedAt": "001798740000000:00000:chapter-2",
+        "isWishlist": "001798740000000:00000:chapter-2",
+        "removed": "001798740000000:00000:chapter-2",
+        "activeEditionId": "001798740000000:00000:chapter-2",
+        "activeReadThroughId": "001798740000000:00000:chapter-2"
+      }
+    },
+    "library/01a2319f-dcc": {
+      "title": "Dungeon Crawler Carl",
+      "subtitle": null,
+      "authorNames": [
+        "Matt Dinniman"
+      ],
+      "coverUrl": null,
+      "pageCount": null,
+      "seriesId": null,
+      "seriesName": null,
+      "seriesPosition": null,
+      "genres": [],
+      "firstPublishedYear": null,
+      "status": "wantToRead",
+      "addedAt": "2026-12-31T18:00:00.000Z",
+      "statusChangedAt": "2026-12-31T18:00:00.000Z",
+      "isWishlist": false,
+      "removed": false,
+      "activeEditionId": "dcc-audio",
+      "fieldClock": {
+        "title": "001798740000000:00003:chapter-2",
+        "subtitle": "001798740000000:00003:chapter-2",
+        "authorNames": "001798740000000:00003:chapter-2",
+        "coverUrl": "001798740000000:00003:chapter-2",
+        "pageCount": "001798740000000:00003:chapter-2",
+        "seriesId": "001798740000000:00003:chapter-2",
+        "seriesName": "001798740000000:00003:chapter-2",
+        "seriesPosition": "001798740000000:00003:chapter-2",
+        "genres": "001798740000000:00003:chapter-2",
+        "firstPublishedYear": "001798740000000:00003:chapter-2",
+        "status": "001798740000000:00003:chapter-2",
+        "addedAt": "001798740000000:00003:chapter-2",
+        "statusChangedAt": "001798740000000:00003:chapter-2",
+        "isWishlist": "001798740000000:00003:chapter-2",
+        "removed": "001798740000000:00003:chapter-2",
+        "activeEditionId": "001798740000000:00003:chapter-2"
+      }
+    },
+    "userEditions/unravel-audio": {
+      "workId": "01a2319f-unravel",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "HarperAudio",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 43200,
+      "fieldClock": {
+        "workId": "001798740000000:00001:chapter-2",
+        "format": "001798740000000:00001:chapter-2",
+        "owned": "001798740000000:00001:chapter-2",
+        "isbn13": "001798740000000:00001:chapter-2",
+        "publisher": "001798740000000:00001:chapter-2",
+        "coverUrl": "001798740000000:00001:chapter-2",
+        "pageCount": "001798740000000:00001:chapter-2",
+        "audioDurationSec": "001798740000000:00001:chapter-2"
+      }
+    },
+    "userEditions/dcc-audio": {
+      "workId": "01a2319f-dcc",
+      "format": "audiobook",
+      "owned": true,
+      "isbn13": null,
+      "publisher": "Soundbooth Theater",
+      "coverUrl": null,
+      "pageCount": null,
+      "audioDurationSec": 48693,
+      "fieldClock": {
+        "workId": "001798740000000:00004:chapter-2",
+        "format": "001798740000000:00004:chapter-2",
+        "owned": "001798740000000:00004:chapter-2",
+        "isbn13": "001798740000000:00004:chapter-2",
+        "publisher": "001798740000000:00004:chapter-2",
+        "coverUrl": "001798740000000:00004:chapter-2",
+        "pageCount": "001798740000000:00004:chapter-2",
+        "audioDurationSec": "001798740000000:00004:chapter-2"
+      }
+    },
+    "readThroughs/chapter-1": {
+      "workId": "01a2319f-unravel",
+      "ordinal": 1,
+      "startedAt": "2026-12-31T18:00:00.000Z",
+      "outcome": "inProgress",
+      "fieldClock": {
+        "workId": "001798740000000:00002:chapter-2",
+        "ordinal": "001798740000000:00002:chapter-2",
+        "startedAt": "001798740000000:00002:chapter-2",
+        "outcome": "001798740000000:00002:chapter-2"
+      }
+    },
+    "progressEvents/chapter-3": {
+      "workId": "01a2319f-unravel",
+      "readThroughId": "chapter-1",
+      "editionId": "unravel-audio",
+      "position": {
+        "seconds": 18000,
+        "type": "audio"
+      },
+      "fraction": 0.4166666666666667,
+      "isApproximate": false,
+      "source": "manual",
+      "recordedAt": "2026-12-31T18:00:00.000Z"
+    },
+    "goals/goal-1": {
+      "metric": "minutes",
+      "period": "daily",
+      "start": "2027-01-01",
+      "end": "9999-12-31",
+      "target": 45,
+      "createdAt": "2027-01-01T10:02:15.346745Z",
+      "fieldClock": {
+        "metric": "001798797735347:00000:prologue",
+        "period": "001798797735347:00000:prologue",
+        "start": "001798797735347:00000:prologue",
+        "end": "001798797735347:00000:prologue",
+        "target": "001798797735347:00001:prologue",
+        "createdAt": "001798797735347:00000:prologue"
+      }
+    }
+  }
+}

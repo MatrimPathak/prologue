@@ -41,19 +41,8 @@ class _BookInfoSheet extends StatelessWidget {
 
     return ListView(
       controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
       children: [
-        Center(
-          child: Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.outlineVariant,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -174,7 +163,7 @@ class _BookInfoSheet extends StatelessWidget {
                 if (chapter != null) ...[
                   Text(
                     'Linked to "${chapter.title}"'
-                    '${chapter.readingStatus != null ? ' (${chapter.readingStatus})' : ''}',
+                    '${chapter.statusLabel != null ? ' (${chapter.statusLabel})' : ''}',
                     style: theme.textTheme.bodyMedium,
                   ),
                   if (chapter.rating != null || chapter.publisher != null) ...[

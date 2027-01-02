@@ -14,7 +14,9 @@ import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/chapter_components.dart';
 import '../widgets/library_empty_state.dart';
+import '../widgets/pull_to_refresh.dart';
 import '../widgets/status_menu_button.dart';
+import '../widgets/recordings.dart';
 import 'book_detail_screen.dart';
 import 'settings_screen.dart';
 
@@ -121,7 +123,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             tooltip: 'Refresh',
             onPressed: library.isScanning || library.isSyncingChapter
                 ? null
-                : library.refreshLibrary,
+                : library.refreshProgress,
             icon: library.isScanning || library.isSyncingChapter
                 ? const SizedBox(
                     width: 20,
@@ -171,7 +173,7 @@ class _LibraryScreenState extends State<LibraryScreen>
               library: library,
               player: player,
               onOpenDetails: (book) => _openBookDetails(context, book),
-              onTogglePlay: (book) => _togglePlayFromCard(player, book),
+              onTogglePlay: (book) => togglePlayFromList(context, book),
               onOpenSettings: widget.onOpenSettings,
             ),
         ],
@@ -181,17 +183,6 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _openBookDetails(BuildContext context, Audiobook book) =>
       BookDetailScreen.open(context, bookId: book.id);
-
-  Future<void> _togglePlayFromCard(
-    PlayerController player,
-    Audiobook book,
-  ) async {
-    if (player.currentBookId == book.id) {
-      await player.togglePlayPause();
-    } else {
-      await player.openAndPlay(book);
-    }
-  }
 
   String _tabLabel(LibraryFilter f, int count) => switch (f) {
     LibraryFilter.all => 'All ($count)',
@@ -230,13 +221,17 @@ class _ShelfTabBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!library.initialized) {
-      return const Center(child: CircularProgressIndicator());
+      return const PullToRefresh.still(
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
 
     if (library.allBooks.isEmpty) {
-      return _EmptyLibraryView(
-        library: library,
-        onOpenSettings: onOpenSettings,
+      return PullToRefresh.still(
+        child: _EmptyLibraryView(
+          library: library,
+          onOpenSettings: onOpenSettings,
+        ),
       );
     }
 
@@ -260,16 +255,18 @@ class _ShelfTabBody extends StatelessWidget {
           'Audiobooks linked in Chapter and files on this phone appear here.',
         ),
       };
-      return ChapterEmptyState(
-        icon: Icons.headphones_rounded,
-        title: title,
-        body: body,
+      return PullToRefresh.still(
+        child: ChapterEmptyState(
+          icon: Icons.headphones_rounded,
+          title: title,
+          body: body,
+        ),
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: library.refreshLibrary,
+    return PullToRefresh(
       child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (library.settings.gridView)
             SliverPadding(
@@ -289,8 +286,9 @@ class _ShelfTabBody extends StatelessWidget {
                         player.currentBookId == book.id && player.isPlaying,
                     onTap: () => onOpenDetails(book),
                     onPlay: () => onTogglePlay(book),
-                    onMarkFinished: () => player.markBookFinished(book),
-                    onMarkNotStarted: () => player.markBookNotStarted(book),
+                    onMarkFinished: () => player.markWholeBookFinished(book),
+                    onMarkNotStarted: () =>
+                        player.markWholeBookNotStarted(book),
                   );
                 }, childCount: books.length),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -322,8 +320,9 @@ class _ShelfTabBody extends StatelessWidget {
                         player.currentBookId == book.id && player.isPlaying,
                     onTap: () => onOpenDetails(book),
                     onPlay: () => onTogglePlay(book),
-                    onMarkFinished: () => player.markBookFinished(book),
-                    onMarkNotStarted: () => player.markBookNotStarted(book),
+                    onMarkFinished: () => player.markWholeBookFinished(book),
+                    onMarkNotStarted: () =>
+                        player.markWholeBookNotStarted(book),
                   );
                 },
               ),
@@ -423,11 +422,13 @@ class _BookListTile extends StatelessWidget {
                       const SizedBox(height: ChapterSpacing.sm),
                       if (duration != null)
                         Text(
-                          whole.isCompleted
-                              ? 'Finished • ${formatHumanDuration(duration)}'
-                              : whole.hasStarted && whole.remaining != null
-                              ? '${formatHumanDuration(whole.remaining!)} left'
-                              : formatHumanDuration(duration),
+                          formatProgressLabel(
+                            fraction: whole.fraction,
+                            hasStarted: whole.hasStarted,
+                            isCompleted: whole.isCompleted,
+                            total: duration,
+                            remaining: whole.remaining,
+                          ),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: colors.inkMuted,
                             letterSpacing: 0.2,
@@ -454,9 +455,8 @@ class _BookListTile extends StatelessWidget {
                   children: [
                     StatusMenuButton(
                       menuKey: ValueKey('book-card-menu-${book.id}'),
-                      isFinished: book.isCompleted,
-                      isNotStarted:
-                          !book.isCompleted && book.position == Duration.zero,
+                      isFinished: whole.isCompleted,
+                      isNotStarted: !whole.hasStarted,
                       badgeSurface: false,
                       onMarkFinished: onMarkFinished,
                       onMarkNotStarted: onMarkNotStarted,
@@ -533,10 +533,8 @@ class _BookGridCard extends StatelessWidget {
                         right: 4,
                         child: StatusMenuButton(
                           menuKey: ValueKey('book-card-menu-${book.id}'),
-                          isFinished: book.isCompleted,
-                          isNotStarted:
-                              !book.isCompleted &&
-                              book.position == Duration.zero,
+                          isFinished: whole.isCompleted,
+                          isNotStarted: !whole.hasStarted,
                           badgeSurface: true,
                           onMarkFinished: onMarkFinished,
                           onMarkNotStarted: onMarkNotStarted,
@@ -597,6 +595,24 @@ class _BookGridCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (whole.hasStarted) ...[
+                const SizedBox(height: 6),
+                Text(
+                  formatProgressLabel(
+                    fraction: whole.fraction,
+                    hasStarted: whole.hasStarted,
+                    isCompleted: whole.isCompleted,
+                    total: whole.total,
+                    remaining: whole.remaining,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.inkMuted,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
               if (whole.fraction > 0) ...[
                 const SizedBox(height: 6),
                 ChapterProgressBar(fraction: whole.fraction, height: 3),

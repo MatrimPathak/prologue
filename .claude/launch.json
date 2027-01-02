@@ -1,0 +1,1 @@
+{"version": "0.0.1", "configurations": [{"name": "tests-live", "runtimeExecutable": "python3", "runtimeArgs": ["tool/test_live.py", "/Users/metro/Developement/chapter/.claude/worktrees/prologue-audiobook-ui-40cc3e/app/build/test-report"], "port": 8790}]}

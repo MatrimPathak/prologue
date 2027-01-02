@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Chapter and Prologue tests</title>
+<meta name="claude:search" content="A test tracker for the Chapter and Prologue apps. It lists every automated test case by app and feature, with what it checks, the kind of scenario and whether it passed on the last run. Search it, or filter by app, feature, kind and result. Also known as a test report or test matrix.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14161a,#eef0f3);--soft:light-dark(#5b616b,#a3aab5);--rule:light-dark(#dfe2e6,#2a303a);--field:light-dark(#0a5cff,#1c4fc4);--pass:light-dark(#007a45,#3ecf8e);--fail:light-dark(#c8171a,#ff7b78);--skip:light-dark(#8a5a00,#ffc24d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--field);color:#fff;padding:clamp(24px,4vw,48px) max(5vw,16px)}
+main{padding:24px max(5vw,16px) 64px;max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.05;font-weight:800;margin:0 0 20px;max-width:18ch}
+#apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:20px 40px}
+#apps b{display:block;font-size:22px;font-weight:800}
+#apps p{margin:2px 0 8px}
+.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#ffffff40}
+.bar i{display:block;background:#fff}.bar i.f{background:#ff4d4a}.bar i.s{background:#ffcf5c}
+#runs{margin-bottom:28px}h2{font-size:20px;margin:0 0 8px}
+#runs li{grid-template-columns:minmax(150px,auto) 1fr;border:0;padding:4px 0 12px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin-bottom:12px}
+label{font-size:14px;color:var(--soft)}
+input,select{display:block;width:100%;height:44px;font:16px Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--soft);border-radius:8px;padding:0 10px}
+:focus-visible{outline:3px solid var(--field);outline-offset:2px}
+#count{color:var(--soft);margin:0 0 8px}
+details{border-top:1px solid var(--rule)}
+summary{min-height:48px;padding:10px 0;cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-weight:600}
+summary span{color:var(--soft);font-weight:400}
+ul{list-style:none;margin:0 0 16px;padding:0}
+li{display:grid;grid-template-columns:76px 1fr 130px;gap:4px 12px;padding:7px 0;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+li small{display:block;color:var(--soft);font-size:14px}
+li em{font-style:normal;color:var(--soft);font-size:14px}
+.passed{color:var(--pass);font-weight:600}.failed{color:var(--fail);font-weight:800}.skipped{color:var(--skip);font-weight:600}
+pre{grid-column:1/-1;overflow-x:auto;font-size:13px;margin:4px 0;color:var(--fail)}
+@media(max-width:600px){#runs li{grid-template-columns:1fr}li{grid-template-columns:70px 1fr}li em{grid-column:2}}
+</style></head><body>
+<header><h1 id="title">Tests</h1><div id="apps"></div></header>
+<main>
+<section id="runs"></section>
+<form id="filters">
+<label>Find a test<input id="find" type="search" placeholder="e.g. paperback"></label>
+<label>App<select id="app"></select></label>
+<label>Feature<select id="feature"></select></label>
+<label>Scenario<select id="kind"></select></label>
+<label>Result<select id="result"></select></label>
+</form>
+<p id="count" role="status"></p>
+<div id="list"></div>
+</main>
+<script>
+{
+const runs=/*RUNS*/[];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const $=id=>document.getElementById(id);
+const all=runs.flatMap(r=>r.cases);
+const n=(list,what)=>list.filter(c=>c.result===what).length;
+const words={passed:'Passed',failed:'Failed',skipped:'Not run'};
+const failed=n(all,'failed'),trouble=runs.some(r=>r.problems.length);
+$('title').textContent=failed?`${failed} of ${all.length} tests failed`:trouble?'The last full run did not finish':n(all,'skipped')?`${n(all,'passed').toLocaleString()} tests passed, none failed`:`All ${all.length.toLocaleString()} tests passed`;
+$('apps').innerHTML=runs.map(r=>{const c=r.cases,t=c.length||1;return `<div><b>${esc(r.app)}</b><p>${n(c,'passed').toLocaleString()} passed, ${n(c,'failed')} failed, ${n(c,'skipped')} not run<br>Last full run ${esc(new Date(r.at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}))}, took ${r.seconds} s</p><div class="bar"><i style="width:${100*n(c,'passed')/t}%"></i><i class="f" style="width:${100*n(c,'failed')/t}%"></i><i class="s" style="width:${100*n(c,'skipped')/t}%"></i></div>${r.problems.map(p=>`<p>Problem: ${esc(p)}</p>`).join('')}</div>`}).join('');
+const history=runs.flatMap(r=>(r.history||[]).map(h=>({...h,app:r.app}))).sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,20);
+if(history.length)$('runs').innerHTML='<h2>Latest runs</h2>'+history.map((h,i)=>{const bad=h.failed||h.problems.length;return `<details${bad&&!i?' open':''}><summary>${esc(new Date(h.at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}))} <span>${esc(h.app)}, ${h.quick?'quick run':'full run'}</span> <span>${h.passed.toLocaleString()} passed</span> <span class="${bad?'failed':'passed'}">${h.failed?h.failed+' failed':bad?'did not finish':'none failed'}</span></summary>${bad?`<ul>${h.failures.map(f=>`<li><b>${esc(f.feature||'')}</b><span>${esc(f.name)}</span><pre>${esc(f.error)}</pre></li>`).join('')}</ul>${h.problems.map(p=>`<p>Problem: ${esc(p)}</p>`).join('')}`:'<p>Nothing failed in this run.</p>'}</details>`}).join('');
+const fill=(id,values,label=v=>v)=>{const was=$(id).value;$(id).innerHTML='<option value="">All</option>'+values.map(v=>`<option value="${esc(v)}">${esc(label(v))}</option>`).join('');if(values.includes(was))$(id).value=was};
+const uniq=(list,key)=>[...new Set(list.map(c=>c[key]).filter(Boolean))].sort();
+const draw=()=>{
+  const app=$('app').value;
+  fill('feature',uniq(all.filter(c=>!app||c.app===app),'feature'));
+  const q=$('find').value.trim().toLowerCase(),is=k=>!$(k).value||0;
+  const shown=all.filter(c=>['app','feature','kind','result'].every(k=>is(k)||c[k]===$(k).value)&&(!q||[c.name,...c.groups,c.feature].join(' ').toLowerCase().includes(q)));
+  const groups=new Map();
+  for(const c of shown){const k=c.app+'\n'+c.feature;groups.has(k)?groups.get(k).push(c):groups.set(k,[c])}
+  $('count').textContent=`${shown.length.toLocaleString()} test cases in ${groups.size} features`;
+  const open=q||$('feature').value||groups.size<4;
+  $('list').innerHTML='';
+  for(const [k,list] of [...groups].sort()){
+    const [a,f]=k.split('\n'),d=document.createElement('details'),bad=n(list,'failed');
+    d.innerHTML=`<summary>${esc(f)} <span>${esc(a)}</span> <span>${list.length} ${list.length===1?'case':'cases'}</span> <span class="${bad?'failed':'passed'}">${bad?bad+' failed':'no failures'}</span></summary>`;
+    // Rows are made when a feature is opened: there are over a thousand.
+    d.addEventListener('toggle',()=>{if(d.open&&!d.querySelector('ul'))d.insertAdjacentHTML('beforeend','<ul>'+list.map(c=>`<li><span class="${c.result}">${words[c.result]}</span><span>${esc(c.name)}${c.groups.length?`<small>${esc(c.groups.join(', '))}</small>`:''}</span><em>${esc(c.kind)}</em>${c.error?`<pre>${esc(c.error)}</pre>`:''}</li>`).join('')+'</ul>')});
+    d.open=!!(open||bad);
+    $('list').append(d);
+  }
+};
+fill('app',uniq(all,'app'));fill('kind',uniq(all,'kind'));fill('result',['passed','failed','skipped'],v=>words[v]);
+$('filters').addEventListener('input',draw);$('filters').addEventListener('submit',e=>e.preventDefault());
+draw();
+}
+</script></body></html>

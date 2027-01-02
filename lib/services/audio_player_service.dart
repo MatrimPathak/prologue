@@ -46,6 +46,8 @@ abstract class AudiobookPlayerEngine {
     Duration chapterEnd = Duration.zero,
     int skipBackSeconds = 15,
     int skipForwardSeconds = 30,
+    Duration bookStart = Duration.zero,
+    Duration bookLength = Duration.zero,
   });
 
   Future<void> init();
@@ -83,6 +85,11 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _chapterModeActive = false;
   Duration _chapterStart = Duration.zero;
   Duration _chapterEnd = Duration.zero;
+
+  /// For a book in several files: where the open one starts in the whole
+  /// book, and how long that is. Zero for a book in one file.
+  Duration _bookStart = Duration.zero;
+  Duration _bookLength = Duration.zero;
   int _skipBackSeconds = 15;
   int _skipForwardSeconds = 30;
   Audiobook? _activeBook;
@@ -100,7 +107,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Duration _toNotificationPosition(Duration absolutePos) {
     if (!_chapterModeActive || _chapterDuration <= Duration.zero) {
-      return absolutePos.isNegative ? Duration.zero : absolutePos;
+      return (absolutePos.isNegative ? Duration.zero : absolutePos) +
+          _bookStart;
     }
     final rel = absolutePos - _chapterStart;
     if (rel.isNegative) return Duration.zero;
@@ -118,7 +126,11 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         if (_chapterModeActive && _chapterDuration > Duration.zero) {
           mediaItem.add(current.copyWith(duration: _chapterDuration));
         } else {
-          mediaItem.add(current.copyWith(duration: dur));
+          mediaItem.add(
+            current.copyWith(
+              duration: _bookLength > Duration.zero ? _bookLength : dur,
+            ),
+          );
         }
         _broadcastState();
       }),
@@ -136,6 +148,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration chapterEnd = Duration.zero,
     int? skipBackSeconds,
     int? skipForwardSeconds,
+    Duration bookStart = Duration.zero,
+    Duration bookLength = Duration.zero,
   }) {
     _activeBook = book;
     _activeChapterTitle = chapterTitle;
@@ -145,6 +159,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
     _chapterModeActive = chapterModeActive && hasChapters;
     _chapterStart = chapterStart;
     _chapterEnd = chapterEnd;
+    _bookStart = bookStart;
+    _bookLength = bookLength;
     if (skipBackSeconds != null) _skipBackSeconds = skipBackSeconds;
     if (skipForwardSeconds != null) _skipForwardSeconds = skipForwardSeconds;
 
@@ -173,6 +189,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
     final effectiveDuration =
         (_chapterModeActive && _chapterDuration > Duration.zero)
         ? _chapterDuration
+        : _bookLength > Duration.zero
+        ? _bookLength
         : (_player.duration ?? book.effectiveDuration);
     final totalDuration = _player.duration ?? book.effectiveDuration;
 
@@ -215,6 +233,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration chapterEnd = Duration.zero,
     int skipBackSeconds = 15,
     int skipForwardSeconds = 30,
+    Duration bookStart = Duration.zero,
+    Duration bookLength = Duration.zero,
   }) {
     final target = book ?? _activeBook;
     if (target == null) return;
@@ -225,6 +245,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
         _chapterModeActive == (chapterModeActive && hasChapters) &&
         _chapterStart == chapterStart &&
         _chapterEnd == chapterEnd &&
+        _bookStart == bookStart &&
+        _bookLength == bookLength &&
         _skipBackSeconds == skipBackSeconds &&
         _skipForwardSeconds == skipForwardSeconds &&
         _activeBook?.id == target.id) {
@@ -241,6 +263,8 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
       chapterEnd: chapterEnd,
       skipBackSeconds: skipBackSeconds,
       skipForwardSeconds: skipForwardSeconds,
+      bookStart: bookStart,
+      bookLength: bookLength,
     );
   }
 
@@ -359,13 +383,15 @@ class AudiobookAudioHandler extends BaseAudioHandler with SeekHandler {
       final clampedRel = rel > _chapterDuration ? _chapterDuration : rel;
       target = _chapterStart + clampedRel;
     } else {
-      target = position.isNegative ? Duration.zero : position;
+      // Before this file or past its end, in a book of several files, is in
+      // another of them: [onSeekAbsolute] opens it.
+      target = (position.isNegative ? Duration.zero : position) - _bookStart;
     }
 
     if (onSeekAbsolute != null) {
       await onSeekAbsolute!(target);
     } else {
-      await _player.seek(target);
+      await seekAbsolute(target);
     }
   }
 
@@ -539,6 +565,8 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
     Duration chapterEnd = Duration.zero,
     int skipBackSeconds = 15,
     int skipForwardSeconds = 30,
+    Duration bookStart = Duration.zero,
+    Duration bookLength = Duration.zero,
   }) {
     _handler.refreshChapterMetadata(
       book: book,
@@ -551,6 +579,8 @@ class JustAudioPlayerEngine implements AudiobookPlayerEngine {
       chapterEnd: chapterEnd,
       skipBackSeconds: skipBackSeconds,
       skipForwardSeconds: skipForwardSeconds,
+      bookStart: bookStart,
+      bookLength: bookLength,
     );
   }
 
