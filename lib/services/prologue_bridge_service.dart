@@ -98,6 +98,14 @@ class PrologueBridgeService {
     }
   }
 
+  Future<bool> openChapter() async {
+    try {
+      return await _method.invokeMethod<bool>('openChapter') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> openInChapter(String workId) async {
     if (workId.trim().isEmpty) return false;
     try {

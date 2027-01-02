@@ -198,6 +198,52 @@ class ChapterProgressBar extends StatelessWidget {
 }
 
 /// Circular progress ring matching Chapter's timer/goal ring.
+/// How far a chapter has been heard: "12:34 / 30:00 • 42%" over a bar. Muted
+/// for one left partway, in colour for the one being listened to.
+class ChapterPlaceProgress extends StatelessWidget {
+  const ChapterPlaceProgress({
+    super.key,
+    required this.heard,
+    required this.length,
+    this.color,
+  });
+
+  final Duration heard;
+  final Duration length;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = context.chapterColors.inkMuted;
+    final fraction = (heard.inMilliseconds / length.inMilliseconds).clamp(
+      0.0,
+      1.0,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${formatClockDuration(heard)} / ${formatClockDuration(length)} • ${(fraction * 100).round()}%',
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: color ?? muted),
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(ChapterRadius.pill),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 4,
+              color: color == null ? muted : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ChapterProgressRing extends StatelessWidget {
   const ChapterProgressRing({
     required this.fraction,
@@ -288,12 +334,14 @@ class ChapterPill extends StatelessWidget {
     required this.label,
     this.icon,
     this.tone = ChapterPillTone.neutral,
+    this.sidePadding = ChapterSpacing.md,
     super.key,
   });
 
   final String label;
   final IconData? icon;
   final ChapterPillTone tone;
+  final double sidePadding;
 
   @override
   Widget build(BuildContext context) {
@@ -307,8 +355,8 @@ class ChapterPill extends StatelessWidget {
       ),
     };
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: ChapterSpacing.md,
+      padding: EdgeInsets.symmetric(
+        horizontal: sidePadding,
         vertical: ChapterSpacing.xs,
       ),
       decoration: BoxDecoration(
@@ -626,6 +674,63 @@ class _MarqueeTitleState extends State<MarqueeTitle>
   }
 }
 
+/// One recording of a book on [ContinueListeningCard]: who reads it, how far
+/// of how long ("5h15m/10h30m"), and its share.
+typedef EditionProgress = ({String label, String? detail, double fraction});
+
+/// Each recording's own progress, as Chapter's card lists editions.
+class _EditionList extends StatelessWidget {
+  const _EditionList({required this.editions});
+
+  final List<EditionProgress> editions;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Column(
+      key: const Key('continue-listening-editions'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Editions', style: text.labelLarge),
+        for (final e in editions)
+          Padding(
+            padding: const EdgeInsets.only(top: ChapterSpacing.sm),
+            child: MergeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          e.detail == null
+                              ? e.label
+                              : '${e.label} (${e.detail})',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall,
+                        ),
+                      ),
+                      const SizedBox(width: ChapterSpacing.sm),
+                      Text(
+                        '${(e.fraction * 100).round()}%',
+                        style: text.bodySmall,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: ChapterSpacing.xxs),
+                  ExcludeSemantics(
+                    child: ChapterProgressBar(fraction: e.fraction, height: 4),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// Editorial Continue Listening hero card matching Chapter's `ContinueReadingCard`.
 class ContinueListeningCard extends StatelessWidget {
   const ContinueListeningCard({
@@ -639,7 +744,12 @@ class ContinueListeningCard extends StatelessWidget {
     this.durationOverride,
     this.chapterTitle,
     this.whole,
+    this.editions = const [],
   });
+
+  /// Each recording under way, under the overall bar (which shows the
+  /// furthest), as on Chapter's card. Empty hides the list.
+  final List<EditionProgress> editions;
 
   /// For a book split across several files: progress over all of them.
   final BookProgress? whole;
@@ -659,18 +769,7 @@ class ContinueListeningCard extends StatelessWidget {
     final colors = context.chapterColors;
     final total = durationOverride ?? book.effectiveDuration;
     final pos = positionOverride ?? book.position;
-    final ownPct = book.isCompleted
-        ? 100
-        : (total != null && total > Duration.zero
-              ? ((pos.inMilliseconds / total.inMilliseconds) * 100)
-                    .round()
-                    .clamp(0, 100)
-              : (book.progress * 100).round().clamp(0, 100));
-    final ownFraction = book.isCompleted
-        ? 1.0
-        : (total != null && total > Duration.zero
-              ? (pos.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0)
-              : book.progress.clamp(0.0, 1.0));
+    final ownFraction = book.progressAt(pos, total: total);
     final split = whole;
     final remaining = split != null
         ? split.remaining
@@ -678,8 +777,8 @@ class ContinueListeningCard extends StatelessWidget {
             positionOverride: pos,
             totalDurationOverride: total,
           );
-    final pct = split != null ? (split.fraction * 100).round() : ownPct;
     final fraction = split != null ? split.fraction : ownFraction;
+    final pct = (fraction * 100).round();
 
     const coverWidth = 96.0;
     return AudiobookCoverBackdrop(
@@ -734,13 +833,20 @@ class ContinueListeningCard extends StatelessWidget {
                       ChapterProgressBar(fraction: fraction),
                       const SizedBox(height: ChapterSpacing.xs),
                       Text(
-                        remaining != null && remaining > Duration.zero
+                        // Each recording has its own time left.
+                        editions.isNotEmpty
+                            ? '$pct%'
+                            : remaining != null && remaining > Duration.zero
                             ? '$pct% · ${formatHumanDuration(remaining)} left'
                             : '$pct% completed',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colors.inkMuted,
                         ),
                       ),
+                      if (editions.isNotEmpty) ...[
+                        const SizedBox(height: ChapterSpacing.md),
+                        _EditionList(editions: editions),
+                      ],
                     ],
                   ),
                 ),

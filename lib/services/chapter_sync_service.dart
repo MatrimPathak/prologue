@@ -10,14 +10,30 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../models/app_settings.dart';
 import '../models/audiobook.dart';
 import 'chapter_progress.dart';
+import 'listening_stats.dart';
+
+/// Every read of Chapter's data asks the server. By default Firestore answers
+/// from its cache when the connection drops, and with persistence off that
+/// cache is empty: a shelf of no books, not an error, which emptied the
+/// library here and dropped listening time as "not on the shelf".
+const _fromServer = GetOptions(source: Source.server);
 
 class ChapterSessionInfo {
-  const ChapterSessionInfo({required this.uid, this.email, this.displayName});
+  const ChapterSessionInfo({
+    required this.uid,
+    this.email,
+    this.displayName,
+    this.photoUrl,
+  });
 
   final String uid;
   final String? email;
   final String? displayName;
+  final String? photoUrl;
 }
+
+/// When the reader started and finished a book.
+typedef ChapterReadDates = ({DateTime? startedAt, DateTime? finishedAt});
 
 abstract class ChapterDataSource {
   String? get lastSyncWarning => null;
@@ -26,6 +42,21 @@ abstract class ChapterDataSource {
   Future<ChapterSessionInfo> signInWithGoogle(AppSettings settings);
   Future<void> signOut(AppSettings settings);
   Future<List<ChapterBookDetails>> fetchUserBooks(AppSettings settings);
+
+  /// What the reader did to each book on their shelf (status, dates,
+  /// position), without the catalogue: a light refresh. By library id.
+  Future<Map<String, ChapterBookProgress>> fetchProgress(AppSettings settings);
+
+  /// The reader's sessions, finished reads, pages and goals, for Insights
+  /// and Goals.
+  Future<ChapterReadingData> fetchReadingData(AppSettings settings);
+
+  /// Creates or changes goal [id] with [fields], as Chapter does.
+  Future<void> writeGoal(
+    AppSettings settings,
+    String id,
+    Map<String, dynamic> fields,
+  );
 
   /// Writes one listening session to the reader's Chapter data (P39).
   Future<ListeningWriteResult> writeListeningSession(
@@ -63,11 +94,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
     // cloud_firestore_platform_interface initializes its singleton via
     // Firebase.app() ('[DEFAULT]') even when calling instanceFor(app: ...).
     // Ensure a '[DEFAULT]' app exists first before creating/using named apps.
-    try {
-      Firebase.app();
-    } catch (_) {
-      await Firebase.initializeApp(options: options);
-    }
+    await ensureDefaultApp();
 
     final appName = _appNameFor(settings);
     try {
@@ -92,6 +119,16 @@ class FirestoreChapterDataSource implements ChapterDataSource {
       }
 
       return app;
+    }
+  }
+
+  /// The default app is always Prologue's own registration, matching the
+  /// native one (`res/values/firebase.xml`): usage and crash reports use it.
+  static Future<void> ensureDefaultApp() async {
+    try {
+      Firebase.app();
+    } catch (_) {
+      await Firebase.initializeApp(options: _prodOptions());
     }
   }
 
@@ -148,6 +185,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
       uid: user.uid,
       email: user.email,
       displayName: user.displayName,
+      photoUrl: user.photoURL,
     );
   }
 
@@ -179,6 +217,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
       uid: user.uid,
       email: user.email,
       displayName: user.displayName,
+      photoUrl: user.photoURL,
     );
   }
 
@@ -225,6 +264,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
       uid: user.uid,
       email: user.email,
       displayName: user.displayName,
+      photoUrl: user.photoURL,
     );
   }
 
@@ -249,64 +289,33 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         .collection('users')
         .doc(user.uid)
         .collection('library')
-        .get();
+        .get(_fromServer);
 
     // Load userEditions in one read to find audiobook editions and overrides.
     final editionsSnap = await db
         .collection('users')
         .doc(user.uid)
         .collection('userEditions')
-        .get();
+        .get(_fromServer);
     final userEditionsById = <String, Map<String, dynamic>>{};
     for (final doc in editionsSnap.docs) {
       userEditionsById[doc.id] = {'_docId': doc.id, ...doc.data()};
     }
 
     // Load latest audio progress events to keep resume position in sync.
-    final latestAudioProgressByWork =
-        <String, ({int sec, DateTime recordedAt})>{};
-    try {
-      final eventsSnap = await db
-          .collection('users')
-          .doc(user.uid)
-          .collection('progressEvents')
-          .get();
-      for (final doc in eventsSnap.docs) {
-        final data = doc.data();
-        final workId = data['workId'] as String?;
-        final editionId = data['editionId'] as String?;
-        final pos = data['position'];
-        final recordedAt = DateTime.tryParse(
-          (data['recordedAt'] as String?) ?? '',
-        );
-        if (workId == null || recordedAt == null || pos is! Map) continue;
-        final isAudioPos = pos['type'] == 'audio';
-        final edMap = editionId != null ? userEditionsById[editionId] : null;
-        final isAudioEdition =
-            edMap != null &&
-            ChapterBookRecordBuilder.isAudiobookFormat(edMap['format']);
-        if (!isAudioPos && !isAudioEdition) continue;
-
-        final sec = (pos['seconds'] as num?)?.toInt();
-        if (sec == null) continue;
-        final existing = latestAudioProgressByWork[workId];
-        if (existing == null || recordedAt.isAfter(existing.recordedAt)) {
-          latestAudioProgressByWork[workId] = (
-            sec: sec,
-            recordedAt: recordedAt,
-          );
-        }
-      }
-    } catch (_) {
-      // Non-fatal if progressEvents read fails.
-    }
+    final userRef = db.collection('users').doc(user.uid);
+    final latestAudioProgressByWork = await _latestAudioProgress(
+      userRef,
+      userEditionsById,
+    );
+    final readDates = await _readDates(userRef);
 
     _lastSyncWarning = null;
 
     // Load Chapter's own catalog (`chapter_works`, never `catalog_works`).
     final chapterWorksById = <String, Map<String, dynamic>>{};
     try {
-      final worksSnap = await db.collection('chapter_works').get();
+      final worksSnap = await db.collection('chapter_works').get(_fromServer);
       for (final doc in worksSnap.docs) {
         chapterWorksById[doc.id] = doc.data();
       }
@@ -329,7 +338,7 @@ class FirestoreChapterDataSource implements ChapterDataSource {
           final workDoc = await db
               .collection('chapter_works')
               .doc(workId)
-              .get();
+              .get(_fromServer);
           if (workDoc.exists && workDoc.data() != null) {
             chapterWork = workDoc.data()!;
             chapterWorksById[workId] = chapterWork;
@@ -369,7 +378,9 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         libraryData: data,
         chapterWorkData: chapterWork,
         userEditionsById: userEditionsById,
-        latestAudioProgress: latestAudioProgressByWork[workId],
+        latestAudioProgress: _latest(latestAudioProgressByWork[workId]),
+        audioPlaces: latestAudioProgressByWork[workId] ?? const {},
+        readDates: readDates[workId],
         catalog: chapterWorksById,
       );
       if (built != null) {
@@ -394,7 +405,8 @@ class FirestoreChapterDataSource implements ChapterDataSource {
         libraryData: null,
         chapterWorkData: entry.value,
         userEditionsById: userEditionsById,
-        latestAudioProgress: latestAudioProgressByWork[entry.key],
+        latestAudioProgress: _latest(latestAudioProgressByWork[entry.key]),
+        audioPlaces: latestAudioProgressByWork[entry.key] ?? const {},
         streamable: owned.contains(entry.key),
         catalog: chapterWorksById,
       );
@@ -404,6 +416,209 @@ class FirestoreChapterDataSource implements ChapterDataSource {
     }
 
     return books;
+  }
+
+  /// The latest of [places], on any edition.
+  static ({int sec, DateTime recordedAt})? _latest(PlacesByEdition? places) =>
+      places?.values.reduce(
+        (a, b) => b.recordedAt.isAfter(a.recordedAt) ? b : a,
+      );
+
+  /// The latest audio position per book and edition ('' when not known),
+  /// from the reader's progress events. Empty when they can't be read: a
+  /// sync still brings the books.
+  static Future<Map<String, PlacesByEdition>> _latestAudioProgress(
+    DocumentReference<Map<String, dynamic>> userRef,
+    Map<String, Map<String, dynamic>> userEditionsById,
+  ) async {
+    final latest = <String, PlacesByEdition>{};
+    try {
+      final events = await userRef
+          .collection('progressEvents')
+          .get(_fromServer);
+      for (final doc in events.docs) {
+        final data = doc.data();
+        final workId = data['workId'] as String?;
+        final edition = userEditionsById[data['editionId']];
+        final pos = data['position'];
+        final recordedAt = _date(data['recordedAt']);
+        if (workId == null || recordedAt == null || pos is! Map) continue;
+        final isAudio =
+            pos['type'] == 'audio' ||
+            ChapterBookRecordBuilder.isAudiobookFormat(edition?['format']);
+        final sec = (pos['seconds'] as num?)?.toInt();
+        if (!isAudio || sec == null) continue;
+        final places = latest[workId] ??= {};
+        final id = data['editionId'] is String
+            ? data['editionId'] as String
+            : '';
+        final existing = places[id];
+        if (existing == null || recordedAt.isAfter(existing.recordedAt)) {
+          places[id] = (sec: sec, recordedAt: recordedAt);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ChapterSync] progressEvents read skipped: $e');
+    }
+    return latest;
+  }
+
+  /// When each book's latest read started and finished. Throws when the
+  /// read-throughs can't be read: no dates would mean they were removed.
+  static Future<Map<String, ChapterReadDates>> _readDates(
+    DocumentReference<Map<String, dynamic>> userRef,
+  ) async {
+    final docs = await userRef.collection('readThroughs').get(_fromServer);
+    return latestReadDates(docs.docs.map((d) => d.data()));
+  }
+
+  /// The dates of the last read (highest `ordinal`) of each book.
+  @visibleForTesting
+  static Map<String, ChapterReadDates> latestReadDates(
+    Iterable<Map<String, dynamic>> readThroughs,
+  ) {
+    final ordinals = <String, int>{};
+    final out = <String, ChapterReadDates>{};
+    for (final data in readThroughs) {
+      final workId = data['workId'];
+      if (workId is! String) continue;
+      final ordinal = (data['ordinal'] as num?)?.toInt() ?? 0;
+      if (ordinal < (ordinals[workId] ?? -1)) continue;
+      ordinals[workId] = ordinal;
+      out[workId] = (
+        startedAt: _date(data['startedAt']),
+        finishedAt: data['outcome'] == 'finished'
+            ? _date(data['finishedAt'])
+            : null,
+      );
+    }
+    return out;
+  }
+
+  static DateTime? _date(Object? raw) =>
+      raw is String ? DateTime.tryParse(raw) : null;
+
+  @override
+  Future<Map<String, ChapterBookProgress>> fetchProgress(
+    AppSettings settings,
+  ) async {
+    final app = await _ensureApp(settings);
+    final user = FirebaseAuth.instanceFor(app: app).currentUser;
+    if (user == null) {
+      throw StateError('Sign in to Chapter first before refreshing.');
+    }
+    return progressOf(
+      FirebaseFirestore.instanceFor(app: app).collection('users').doc(user.uid),
+    );
+  }
+
+  /// The reader's status, place and dates for every book, from their
+  /// documents in Chapter.
+  @visibleForTesting
+  static Future<Map<String, ChapterBookProgress>> progressOf(
+    DocumentReference<Map<String, dynamic>> userRef,
+  ) async {
+    final (library, positions, dates) = await (
+      userRef.collection('library').get(_fromServer),
+      _latestAudioProgress(userRef, const {}),
+      _readDates(userRef),
+    ).wait;
+    return {
+      for (final doc in library.docs)
+        if (doc.data()['removed'] != true)
+          doc.id: ChapterBookProgress(
+            readingStatus: doc.data()['status'] as String?,
+            statusChangedAt: _date(doc.data()['statusChangedAt']),
+            rating: (doc.data()['rating'] as num?)?.toDouble(),
+            activeReadThroughId: doc.data()['activeReadThroughId'] as String?,
+            audioProgressSec: _latest(positions[doc.id])?.sec,
+            audioProgressRecordedAt: _latest(positions[doc.id])?.recordedAt,
+            audioPlaces: positions[doc.id] ?? const {},
+            startedAt: dates[doc.id]?.startedAt,
+            finishedAt: dates[doc.id]?.finishedAt,
+          ),
+    };
+  }
+
+  Future<DocumentReference<Map<String, dynamic>>> _userDoc(
+    AppSettings settings,
+  ) async {
+    final app = await _ensureApp(settings);
+    final user = FirebaseAuth.instanceFor(app: app).currentUser;
+    if (user == null) throw StateError('Sign in to Chapter first.');
+    return FirebaseFirestore.instanceFor(app: app)
+        .collection('users')
+        .doc(user.uid);
+  }
+
+  @override
+  Future<ChapterReadingData> fetchReadingData(AppSettings settings) async =>
+      readingDataOf(await _userDoc(settings));
+
+  /// Everything insights and goals are worked out from, in the reader's
+  /// documents in Chapter.
+  @visibleForTesting
+  static Future<ChapterReadingData> readingDataOf(
+    DocumentReference<Map<String, dynamic>> userDoc,
+  ) async {
+    Future<Map<String, Map<String, dynamic>>> all(String name) async => {
+      for (final d in (await userDoc.collection(name).get(_fromServer)).docs)
+        d.id: d.data(),
+    };
+    final docs = await Future.wait([
+      for (final name in const [
+        'sessions',
+        'sessionTombstones',
+        'readThroughs',
+        'progressEvents',
+        'userEditions',
+        'library',
+        'goals',
+      ])
+        all(name),
+    ]);
+    return ChapterReadingData.fromDocs(
+      uid: userDoc.id,
+      sessions: docs[0],
+      deletedSessionIds: docs[1].keys,
+      readThroughs: docs[2],
+      events: docs[3],
+      editions: docs[4],
+      library: docs[5],
+      goals: docs[6],
+    );
+  }
+
+  @override
+  Future<void> writeGoal(
+    AppSettings settings,
+    String id,
+    Map<String, dynamic> fields,
+  ) async => writeGoalTo(await _userDoc(settings), id, fields);
+
+  /// Saves [fields] of goal [id] in the reader's documents.
+  @visibleForTesting
+  static Future<void> writeGoalTo(
+    DocumentReference<Map<String, dynamic>> userDoc,
+    String id,
+    Map<String, dynamic> fields,
+  ) async {
+    final ref = userDoc.collection('goals').doc(id);
+    const timeout = Duration(seconds: 20);
+    final clocks = (await ref.get(_fromServer).timeout(timeout))
+        .data()?['fieldClock'];
+    await ref
+        .set({
+          ...ChapterProgressDocs.lww(
+            fields,
+            ChapterHlc.next(
+              DateTime.now(),
+              clocks is Map ? clocks.values : const [],
+            ),
+          ),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true))
+        .timeout(timeout);
   }
 
   @override
@@ -437,16 +652,40 @@ class ChapterProgressWriter {
   static const _timeout = Duration(seconds: 20);
 
   Future<ListeningWriteResult> write(ListeningSession s) async {
+    if (s.dates case final dates?) {
+      try {
+        return await _writeDates(
+          s.workId,
+          dates,
+          finished: s.isCompleted,
+        ).timeout(_timeout);
+      } catch (e) {
+        debugPrint('[ChapterSync] Read dates not written yet: $e');
+        return ListeningWriteResult.failed;
+      }
+    }
+    if (s.deleteRead) {
+      try {
+        return await _deleteRead(s.workId).timeout(_timeout);
+      } catch (e) {
+        debugPrint('[ChapterSync] Read not deleted yet: $e');
+        return ListeningWriteResult.failed;
+      }
+    }
+    if (s.markNotStarted) {
+      try {
+        return await _markNotStarted(s).timeout(_timeout);
+      } catch (e) {
+        debugPrint('[ChapterSync] Want to Read not written yet: $e');
+        return ListeningWriteResult.failed;
+      }
+    }
     try {
       return await _write(s).timeout(_timeout);
     } catch (e) {
       // A lost answer to a write that went through: the session is there.
       try {
-        final existing = await userDoc
-            .collection('sessions')
-            .doc(s.id)
-            .get()
-            .timeout(_timeout);
+        final existing = await _sentAs(s).get(_fromServer).timeout(_timeout);
         if (existing.exists) return ListeningWriteResult.written;
       } catch (_) {}
       debugPrint('[ChapterSync] Listening session not written yet: $e');
@@ -454,12 +693,111 @@ class ChapterProgressWriter {
     }
   }
 
+  /// Sets the dates of the book's latest read, as Chapter's book page does.
+  Future<ListeningWriteResult> _writeDates(
+    String workId,
+    ReadDates dates, {
+    required bool finished,
+  }) async {
+    final throughs = await userDoc
+        .collection('readThroughs')
+        .where('workId', isEqualTo: workId)
+        .get(_fromServer);
+    int ordinal(Map<String, dynamic> d) => (d['ordinal'] as num?)?.toInt() ?? 0;
+    final docs = [...throughs.docs]
+      ..sort((a, b) => ordinal(b.data()).compareTo(ordinal(a.data())));
+    // Chapter has no read of it to date.
+    if (docs.isEmpty) return ListeningWriteResult.written;
+    final data = docs.first.data();
+    // A read finished in Chapter isn't the one under way here.
+    final isFinished = data['outcome'] == 'finished';
+    if (isFinished && !finished) return ListeningWriteResult.written;
+    final clocks = data['fieldClock'];
+    await docs.first.reference.set({
+      ...ChapterProgressDocs.readDates(
+        dates,
+        finished: isFinished,
+        clock: ChapterHlc.next(
+          _now(),
+          clocks is Map ? clocks.values : const [],
+        ),
+      ),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    return ListeningWriteResult.written;
+  }
+
+  /// Deletes the book's latest read, as Chapter's book page does.
+  Future<ListeningWriteResult> _deleteRead(String workId) async {
+    final libraryRef = userDoc.collection('library').doc(workId);
+    final library = (await libraryRef.get(_fromServer)).data();
+    if (library == null || library['removed'] == true) {
+      return ListeningWriteResult.notOnShelf;
+    }
+    final reads = userDoc.collection('readThroughs');
+    final docs = await reads
+        .where('workId', isEqualTo: workId)
+        .get(_fromServer);
+    final deletion = ChapterProgressDocs.deleteLatestRead(
+      {for (final d in docs.docs) d.id: d.data()},
+      library,
+      now: _now(),
+    );
+    if (deletion == null) return ListeningWriteResult.written;
+    final batch = userDoc.firestore.batch();
+    void set(
+      DocumentReference<Map<String, dynamic>> ref,
+      Map<String, dynamic> change,
+    ) => batch.set(ref, {
+      ...change,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    set(reads.doc(deletion.readId), deletion.read);
+    if (deletion.library case final change?) set(libraryRef, change);
+    await batch.commit();
+    return ListeningWriteResult.written;
+  }
+
+  /// Puts a book marked not started here back to Want to Read, unless its
+  /// status was changed in Chapter since.
+  Future<ListeningWriteResult> _markNotStarted(ListeningSession s) async {
+    final ref = userDoc.collection('library').doc(s.workId);
+    final data = (await ref.get(_fromServer)).data();
+    if (data == null || data['removed'] == true) {
+      return ListeningWriteResult.notOnShelf;
+    }
+    final changedAt = DateTime.tryParse('${data['statusChangedAt']}');
+    if (data['status'] == 'wantToRead' ||
+        (changedAt != null && changedAt.isAfter(s.startedAt))) {
+      return ListeningWriteResult.written;
+    }
+    final clocks = data['fieldClock'];
+    await ref.set({
+      ...ChapterProgressDocs.markWantToRead(
+        now: s.startedAt,
+        clock: ChapterHlc.next(
+          _now(),
+          clocks is Map ? clocks.values : const [],
+        ),
+      ),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    return ListeningWriteResult.written;
+  }
+
+  /// The document that says [s] was written.
+  DocumentReference<Map<String, dynamic>> _sentAs(ListeningSession s) =>
+      s.stillListening
+      ? userDoc.collection('progressEvents').doc(s.eventId)
+      : userDoc.collection('sessions').doc(s.id);
+
   Future<ListeningWriteResult> _write(ListeningSession s) async {
-    final sessionRef = userDoc.collection('sessions').doc(s.id);
-    if ((await sessionRef.get()).exists) return ListeningWriteResult.written;
+    if ((await _sentAs(s).get(_fromServer)).exists) {
+      return ListeningWriteResult.written;
+    }
 
     final libraryRef = userDoc.collection('library').doc(s.workId);
-    final librarySnap = await libraryRef.get();
+    final librarySnap = await libraryRef.get(_fromServer);
     final library = librarySnap.data();
     if (!librarySnap.exists || library == null || library['removed'] == true) {
       return ListeningWriteResult.notOnShelf;
@@ -480,7 +818,10 @@ class ChapterProgressWriter {
     Map<String, dynamic>? openThrough;
     var openActive = false;
     if (activeId != null) {
-      final rt = await userDoc.collection('readThroughs').doc(activeId).get();
+      final rt = await userDoc
+          .collection('readThroughs')
+          .doc(activeId)
+          .get(_fromServer);
       final data = rt.data();
       if (rt.exists && data != null && data['outcome'] == 'inProgress') {
         readThroughId = activeId;
@@ -496,7 +837,7 @@ class ChapterProgressWriter {
       final throughs = await userDoc
           .collection('readThroughs')
           .where('workId', isEqualTo: s.workId)
-          .get();
+          .get(_fromServer);
       var ordinal = 0;
       for (final d in throughs.docs) {
         final o = (d.data()['ordinal'] as num?)?.toInt() ?? 0;
@@ -555,7 +896,7 @@ class ChapterProgressWriter {
       final eds = await userDoc
           .collection('userEditions')
           .where('workId', isEqualTo: s.workId)
-          .get();
+          .get(_fromServer);
       for (final d in eds.docs) {
         final data = d.data();
         if (ChapterBookRecordBuilder.isAudiobookFormat(data['format']) &&
@@ -569,12 +910,13 @@ class ChapterProgressWriter {
     }
     if (!editionSaved) {
       final edRef = userDoc.collection('userEditions').doc(editionId);
-      if (!(await edRef.get()).exists) {
+      if (!(await edRef.get(_fromServer)).exists) {
         batch.set(edRef, {
           ...ChapterProgressDocs.audioUserEdition(
             workId: s.workId,
             format: s.editionFormat ?? 'audiobook',
             audioDurationSec: s.totalDurationSec,
+            publisher: s.editionPublisher,
             clock: ChapterHlc.next(now, const []),
           ),
           'updatedAt': serverTime,
@@ -582,17 +924,19 @@ class ChapterProgressWriter {
       }
     }
 
-    batch.set(sessionRef, {
-      ...ChapterProgressDocs.session(
-        s,
-        readThroughId: readThroughId!,
-        editionId: editionId,
-      ),
-      'updatedAt': serverTime,
-    });
+    if (!s.stillListening) {
+      batch.set(_sentAs(s), {
+        ...ChapterProgressDocs.session(
+          s,
+          readThroughId: readThroughId!,
+          editionId: editionId,
+        ),
+        'updatedAt': serverTime,
+      });
+    }
     final event = ChapterProgressDocs.progressEvent(
       s,
-      readThroughId: readThroughId,
+      readThroughId: readThroughId!,
       editionId: editionId,
     );
     if (event != null) {
@@ -769,6 +1113,8 @@ class ChapterBookRecordBuilder {
     required Map<String, dynamic>? chapterWorkData,
     required Map<String, Map<String, dynamic>> userEditionsById,
     ({int sec, DateTime recordedAt})? latestAudioProgress,
+    PlacesByEdition audioPlaces = const {},
+    ChapterReadDates? readDates,
     bool streamable = true,
     Map<String, Map<String, dynamic>> catalog = const {},
   }) {
@@ -828,8 +1174,24 @@ class ChapterBookRecordBuilder {
       }
     }
 
+    final recordings = streamable
+        ? ChapterBookDetails.placed(
+            _recordingsOf(
+              chapterWorkData,
+              workId: workId,
+              activeEditionId: activeEditionId,
+              userEditionsById: userEditionsById,
+              audioUserEdition: audioUserEdition,
+            ),
+            audioPlaces,
+          )
+        : const <BookRecording>[];
+
+    // With several recordings the title is the book's, not one recording's.
     final title =
-        _nonEmptyString(audioCatalogEdition?['title']) ??
+        (recordings.isEmpty
+            ? _nonEmptyString(audioCatalogEdition?['title'])
+            : null) ??
         _nonEmptyString(chapterWorkData?['title']) ??
         _nonEmptyString(libraryData?['title']);
     if (title == null) return null;
@@ -845,18 +1207,8 @@ class ChapterBookRecordBuilder {
       libraryData,
     );
 
-    String? narrator;
-    final rawContributors = audioCatalogEdition?['contributors'];
-    if (rawContributors is List) {
-      final narrators = <String>[];
-      for (final c in rawContributors) {
-        if (c is Map && c['role'] == 'narrator') {
-          final name = _nonEmptyString(c['name']);
-          if (name != null) narrators.add(name);
-        }
-      }
-      if (narrators.isNotEmpty) narrator = narrators.join(', ');
-    }
+    final narrators = _narratorsOf(audioCatalogEdition);
+    final narrator = narrators.isEmpty ? null : narrators.join(', ');
 
     final genres = <String>[];
     final workGenres = chapterWorkData?['genres'];
@@ -898,8 +1250,10 @@ class ChapterBookRecordBuilder {
         _nonEmptyString(activeUserEdition?['publisher']);
 
     final audioDurationSec =
-        (audioUserEdition?['audioDurationOverride'] as num?)?.toInt() ??
-        (audioUserEdition?['audioDurationSec'] as num?)?.toInt() ??
+        _audioLengthOf(
+          audioUserEdition,
+          _catalogEditionOf(audioUserEdition, rawEditions),
+        ) ??
         (audioCatalogEdition?['audioDurationSec'] as num?)?.toInt() ??
         (activeUserEdition?['audioDurationOverride'] as num?)?.toInt() ??
         (activeUserEdition?['audioDurationSec'] as num?)?.toInt();
@@ -945,11 +1299,122 @@ class ChapterBookRecordBuilder {
       activeReadThroughId: _nonEmptyString(libraryData?['activeReadThroughId']),
       audioProgressSec: latestAudioProgress?.sec,
       audioProgressRecordedAt: latestAudioProgress?.recordedAt,
+      statusChangedAt: DateTime.tryParse('${libraryData?['statusChangedAt']}'),
+      startedAt: readDates?.startedAt,
+      finishedAt: readDates?.finishedAt,
       driveFileIds: driveFileIds,
       partTitles: linked.parts,
       containedTitles: linked.contained,
       collectedInTitles: linked.collectedIn,
+      recordings: recordings,
     );
+  }
+
+  static List<String> _narratorsOf(Map? edition) => [
+    if (edition?['contributors'] case final List all)
+      for (final c in all)
+        if (c is Map && c['role'] == 'narrator') ?_nonEmptyString(c['name']),
+  ];
+
+  /// The catalogue's copy of the reader's edition [mine]; null when it isn't
+  /// there.
+  static Map<dynamic, dynamic>? _catalogEditionOf(
+    Map<String, dynamic>? mine,
+    Object? editions,
+  ) {
+    if (mine == null || editions is! List) return null;
+    final id = _nonEmptyString(mine['_docId']);
+    final isbn = _nonEmptyString(mine['isbn13']);
+    final maps = editions.whereType<Map<dynamic, dynamic>>();
+    return maps.where((e) => id != null && e['id'] == id).firstOrNull ??
+        maps
+            .where(
+              (e) =>
+                  isbn != null &&
+                  e['isbn13'] == isbn &&
+                  isAudiobookFormat(e['format']),
+            )
+            .firstOrNull;
+  }
+
+  /// How long an audiobook edition is: what the reader set, else what the
+  /// catalogue says now, else their copy from when they added it, which an
+  /// admin's correction doesn't reach until Chapter next opens the book.
+  static int? _audioLengthOf(
+    Map<String, dynamic>? mine,
+    Map<dynamic, dynamic>? catalog,
+  ) => [
+    mine?['audioDurationOverride'],
+    catalog?['audioDurationSec'],
+    mine?['audioDurationSec'],
+  ].whereType<num>().where((n) => n > 0).firstOrNull?.toInt();
+
+  /// The audiobook editions of [work], the main one first; none when it has
+  /// fewer than two. The main one is the reader's active edition, else the
+  /// first with audio, else the first.
+  static List<BookRecording> _recordingsOf(
+    Map<String, dynamic>? work, {
+    required String workId,
+    required String? activeEditionId,
+    required Map<String, Map<String, dynamic>> userEditionsById,
+    required Map<String, dynamic>? audioUserEdition,
+  }) {
+    final editions = <String, Map>{};
+    if (work?['editions'] case final List all) {
+      for (final e in all) {
+        if (e is! Map || !isAudiobookFormat(e['format'])) continue;
+        final id = _nonEmptyString(e['id']);
+        if (id != null) editions.putIfAbsent(id, () => e);
+      }
+    }
+    if (editions.length < 2) return const [];
+    bool hasAudio(String? id) => _driveFileIdsOf(editions[id]).isNotEmpty;
+    final main = hasAudio(activeEditionId)
+        ? activeEditionId!
+        : editions.keys.where(hasAudio).firstOrNull ??
+              (editions.containsKey(activeEditionId)
+                  ? activeEditionId!
+                  : editions.keys.first);
+    final bookTitle = _nonEmptyString(work?['title']);
+    BookRecording recording(String id) {
+      final e = editions[id]!;
+      final saved = userEditionsById[id];
+      final mine = saved?['workId'] == workId ? saved : null;
+      // Listening from before the recordings were told apart may be on an
+      // edition of the reader's that isn't in the catalogue.
+      final own = _nonEmptyString(audioUserEdition?['_docId']);
+      final title = _nonEmptyString(e['title']);
+      return BookRecording(
+        id: id,
+        title: title == bookTitle ? null : title,
+        subtitle:
+            _nonEmptyString(e['subtitle']) ??
+            _nonEmptyString(work?['subtitle']),
+        narrators: _narratorsOf(e),
+        publisher:
+            _nonEmptyString(mine?['publisher']) ??
+            _nonEmptyString(e['publisher']),
+        coverUrl:
+            _nonEmptyString(mine?['coverUrl']) ??
+            _nonEmptyString(e['coverUrl']),
+        durationSec: _audioLengthOf(mine, e),
+        driveFileIds: _driveFileIdsOf(e),
+        editionId:
+            mine == null &&
+                id == main &&
+                own != null &&
+                !editions.containsKey(own)
+            ? own
+            : id,
+        isMain: id == main,
+      );
+    }
+
+    return [
+      recording(main),
+      for (final id in editions.keys)
+        if (id != main) recording(id),
+    ];
   }
 
   /// The titles of the books Chapter links to [work] (id [id]) in [catalog]:
@@ -1133,7 +1598,11 @@ class ChapterBookMatcher {
       if (book.chapterMatchManual && book.chapterMatch != null) {
         final refreshed = byWorkId[book.chapterMatch!.workId];
         return refreshed != null
-            ? book.copyWith(chapterMatch: refreshed)
+            ? book.copyWith(
+                chapterMatch: refreshed.forRecording(
+                  book.chapterMatch!.recordingId,
+                ),
+              )
             : book;
       }
       final match = findBestMatch(book, chapterBooks);
@@ -1166,6 +1635,19 @@ class ChapterSyncService {
 
   Future<List<ChapterBookDetails>> fetchLibrary(AppSettings settings) =>
       _dataSource.fetchUserBooks(settings);
+
+  Future<Map<String, ChapterBookProgress>> fetchProgress(
+    AppSettings settings,
+  ) => _dataSource.fetchProgress(settings);
+
+  Future<ChapterReadingData> fetchReadingData(AppSettings settings) =>
+      _dataSource.fetchReadingData(settings);
+
+  Future<void> writeGoal(
+    AppSettings settings,
+    String id,
+    Map<String, dynamic> fields,
+  ) => _dataSource.writeGoal(settings, id, fields);
 
   Future<ListeningWriteResult> writeListeningSession(
     AppSettings settings,

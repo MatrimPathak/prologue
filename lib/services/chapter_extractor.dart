@@ -108,6 +108,43 @@ class ChapterExtractor {
     }
   }
 
+  /// How long the MP4/M4B audio [raf] reads is, from its header; null for
+  /// other kinds of file or when it can't be told.
+  static Future<Duration?> readMp4Duration(ByteSource raf) async {
+    var end = await raf.length();
+    var pos = 0;
+    while (pos + 8 <= end) {
+      final box = await _readMp4BoxHeader(raf, pos, end);
+      if (box == null) return null;
+      if (pos == 0 && box.type != 'ftyp') return null;
+      if (box.type == 'moov') {
+        pos = box.payloadStart;
+        end = box.end;
+        continue;
+      }
+      if (box.type == 'mvhd' && box.payloadSize >= 20) {
+        final b = await _readAt(
+          raf,
+          box.payloadStart,
+          math.min(32, box.payloadSize),
+        );
+        final long = b[0] == 1;
+        if (long && b.length < 32) return null;
+        final timescale = _u32(b, long ? 20 : 12);
+        final length = long
+            ? _u32(b, 24) * 0x100000000 + _u32(b, 28)
+            : _u32(b, 16);
+        // All ones means "not known".
+        if (timescale <= 0 || length <= 0 || !long && length == 0xFFFFFFFF) {
+          return null;
+        }
+        return Duration(milliseconds: (length * 1000 / timescale).round());
+      }
+      pos = box.end;
+    }
+    return null;
+  }
+
   /// Extracts full OGG/Opus metadata when `audio_metadata_reader` fails.
   static Future<OggFallbackMetadata?> extractOggFallbackMetadata(
     File file, {

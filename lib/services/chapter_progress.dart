@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../models/audiobook.dart' show ReadDates;
+
 /// Writing listening progress back to Chapter (P39).
 ///
 /// Prologue writes into the reader's own Chapter data
@@ -119,9 +121,14 @@ class ListeningSession {
     required this.endPositionSec,
     this.editionId,
     this.editionFormat,
+    this.editionPublisher,
     this.totalDurationSec,
     this.pauses = const [],
     this.isCompleted = false,
+    this.stillListening = false,
+    this.markNotStarted = false,
+    this.deleteRead = false,
+    this.dates,
     this.attempts = 0,
   });
 
@@ -140,6 +147,7 @@ class ListeningSession {
   /// The audiobook edition, when Chapter has one for this book.
   final String? editionId;
   final String? editionFormat;
+  final String? editionPublisher;
 
   final DateTime startedAt;
   final DateTime endedAt;
@@ -153,6 +161,21 @@ class ListeningSession {
 
   /// Listened to the end: the event is Chapter's `finished` position.
   final bool isCompleted;
+
+  /// Sent while the book is still playing: only how far it is. The session
+  /// itself, with the same [id], follows when the listening ends.
+  final bool stillListening;
+
+  /// Not a listen: the book was marked not started at [startedAt], and goes
+  /// back to Want to Read. Queued with the sessions so it lands after them.
+  final bool markNotStarted;
+
+  /// Not a listen: the book's latest read was deleted here.
+  final bool deleteRead;
+
+  /// Not a listen: the dates of the latest read, as the reader set them
+  /// (`null` removes one).
+  final ReadDates? dates;
   final int attempts;
 
   double? fractionAt(int positionSec) {
@@ -168,6 +191,7 @@ class ListeningSession {
     workId: workId,
     editionId: editionId,
     editionFormat: editionFormat,
+    editionPublisher: editionPublisher,
     startedAt: startedAt,
     endedAt: endedAt,
     activeDurationSec: activeDurationSec,
@@ -176,6 +200,10 @@ class ListeningSession {
     totalDurationSec: totalDurationSec,
     pauses: pauses,
     isCompleted: isCompleted,
+    stillListening: stillListening,
+    markNotStarted: markNotStarted,
+    deleteRead: deleteRead,
+    dates: dates,
     attempts: attempts + 1,
   );
 
@@ -186,6 +214,7 @@ class ListeningSession {
     'workId': workId,
     'editionId': editionId,
     'editionFormat': editionFormat,
+    'editionPublisher': editionPublisher,
     'startedAt': startedAt.toUtc().toIso8601String(),
     'endedAt': endedAt.toUtc().toIso8601String(),
     'activeDurationSec': activeDurationSec,
@@ -194,6 +223,14 @@ class ListeningSession {
     'totalDurationSec': totalDurationSec,
     'pauses': pauses.map((p) => p.toJson()).toList(),
     'isCompleted': isCompleted,
+    if (stillListening) 'stillListening': true,
+    'markNotStarted': markNotStarted,
+    'deleteRead': deleteRead,
+    if (dates case final dates?)
+      'dates': {
+        'started': dates.started?.toUtc().toIso8601String(),
+        'finished': dates.finished?.toUtc().toIso8601String(),
+      },
     'attempts': attempts,
   };
 
@@ -205,6 +242,7 @@ class ListeningSession {
         workId: json['workId'] as String,
         editionId: json['editionId'] as String?,
         editionFormat: json['editionFormat'] as String?,
+        editionPublisher: json['editionPublisher'] as String?,
         startedAt: DateTime.parse(json['startedAt'] as String),
         endedAt: DateTime.parse(json['endedAt'] as String),
         activeDurationSec: (json['activeDurationSec'] as num).toInt(),
@@ -215,6 +253,16 @@ class ListeningSession {
             .map((p) => ListeningPause.fromJson(Map<String, dynamic>.from(p)))
             .toList(),
         isCompleted: json['isCompleted'] == true,
+        stillListening: json['stillListening'] == true,
+        markNotStarted: json['markNotStarted'] == true,
+        deleteRead: json['deleteRead'] == true,
+        dates: switch (json['dates']) {
+          final Map d => (
+            started: DateTime.tryParse('${d['started']}'),
+            finished: DateTime.tryParse('${d['finished']}'),
+          ),
+          _ => null,
+        },
         attempts: (json['attempts'] as num?)?.toInt() ?? 0,
       );
 }
@@ -357,6 +405,74 @@ class ChapterProgressDocs {
     'activeReadThroughId': ?newReadThroughId,
   }, clock);
 
+  /// The library change that puts a book back to Want to Read. As in
+  /// Chapter, its read-throughs and sessions are left as they are.
+  static Map<String, dynamic> markWantToRead({
+    required DateTime now,
+    required ChapterHlc clock,
+  }) => lww({'status': 'wantToRead', 'statusChangedAt': iso(now)}, clock);
+
+  /// Deletes the latest of a book's [reads] (documents by id), as Chapter's
+  /// `deleteRead` does: a read without its book is read by nothing. When it
+  /// was the read the shelf stood for, the book goes to Read if another
+  /// finished read is left, else to Want to Read. Null without a read.
+  static ({
+    String readId,
+    Map<String, dynamic> read,
+    Map<String, dynamic>? library,
+  })?
+  deleteLatestRead(
+    Map<String, Map<String, dynamic>> reads,
+    Map<String, dynamic> library, {
+    required DateTime now,
+  }) {
+    int ordinal(String id) => (reads[id]!['ordinal'] as num?)?.toInt() ?? 0;
+    final ids = reads.keys.toList()
+      ..sort((a, b) => ordinal(a).compareTo(ordinal(b)));
+    if (ids.isEmpty) return null;
+    final id = ids.removeLast();
+    final finished = ids.where((i) => reads[i]!['outcome'] == 'finished');
+    final current = library['status'];
+    final wasActive = library['activeReadThroughId'] == id;
+    final moves =
+        current != 'wantToRead' &&
+        (wasActive || (current == 'read' && finished.isEmpty));
+    final status = finished.isEmpty ? 'wantToRead' : 'read';
+    ChapterHlc clockOf(Map<String, dynamic> doc) {
+      final clocks = doc['fieldClock'];
+      return ChapterHlc.next(now, clocks is Map ? clocks.values : const []);
+    }
+
+    final change = {
+      if (wasActive) 'activeReadThroughId': finished.lastOrNull,
+      if (moves && status != current) ...{
+        'status': status,
+        'statusChangedAt': iso(now),
+      },
+    };
+    return (
+      readId: id,
+      read: lww({
+        'workId': null,
+        'startedAt': null,
+        'finishedAt': null,
+        'outcome': 'abandoned',
+      }, clockOf(reads[id]!)),
+      library: change.isEmpty ? null : lww(change, clockOf(library)),
+    );
+  }
+
+  /// The reader's own dates for a read. An unfinished one has no finish date.
+  static Map<String, dynamic> readDates(
+    ReadDates dates, {
+    required bool finished,
+    required ChapterHlc clock,
+  }) => lww({
+    'startedAt': dates.started == null ? null : iso(dates.started!),
+    if (finished)
+      'finishedAt': dates.finished == null ? null : iso(dates.finished!),
+  }, clock);
+
   /// Closes a read-through as finished at [finishedAt]. Merged into the
   /// saved read-through.
   static Map<String, dynamic> finishReadThrough({
@@ -371,11 +487,13 @@ class ChapterProgressDocs {
     required String format,
     required ChapterHlc clock,
     int? audioDurationSec,
+    String? publisher,
   }) => lww({
     'workId': workId,
     'owned': true,
     'format': format,
     if (audioDurationSec != null && audioDurationSec > 0)
       'audioDurationSec': audioDurationSec,
+    'publisher': ?publisher,
   }, clock);
 }

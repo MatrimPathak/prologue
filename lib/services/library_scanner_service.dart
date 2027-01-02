@@ -193,16 +193,12 @@ class LibraryScannerService {
 
         if (previous != null) {
           scanned.add(
-            extracted.copyWith(
-              position: previous.position,
-              lastPlayedAt: previous.lastPlayedAt,
-              playbackSpeed: previous.playbackSpeed,
-              isCompleted: previous.isCompleted,
-              completedChapters: previous.completedChapters,
-              bookmarks: previous.bookmarks,
-              chapterMatch: previous.chapterMatch,
-              chapterMatchManual: previous.chapterMatchManual,
-            ),
+            extracted
+                .withListeningOf(previous)
+                .copyWith(
+                  chapterMatch: previous.chapterMatch,
+                  chapterMatchManual: previous.chapterMatchManual,
+                ),
           );
         } else {
           scanned.add(extracted);

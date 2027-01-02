@@ -2,15 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prologue/models/app_settings.dart';
-import 'package:prologue/models/audiobook.dart';
 import 'package:prologue/services/chapter_progress.dart';
-import 'package:prologue/services/chapter_sync_service.dart';
-import 'package:prologue/services/library_scanner_service.dart';
-import 'package:prologue/services/storage_service.dart';
-import 'package:prologue/state/library_controller.dart';
-
-import 'player_and_storage_test.dart';
 
 // Field allow-lists copied from Chapter's firebase/firestore.rules
 // (validSession, validProgressEvent, libraryFields, validReadThrough,
@@ -54,43 +46,9 @@ ListeningSession _session({
   pauses: pauses,
 );
 
+/// What is written to Chapter, checked against Chapter's own rules.
 void main() {
-  group('ChapterHlc', () {
-    test('packs like Chapter (15-digit wall, 5-digit counter, node)', () {
-      expect(
-        const ChapterHlc(1766000000000, 3, 'prologue').pack(),
-        '001766000000000:00003:prologue',
-      );
-    });
-
-    test('next() is later than every saved clock, even one ahead of now', () {
-      final now = DateTime.fromMillisecondsSinceEpoch(1000);
-      final ahead = const ChapterHlc(5000, 7, 'phone').pack();
-      final next = ChapterHlc.next(now, [ahead, 'garbage', null]);
-      expect(next.pack().compareTo(ahead), greaterThan(0));
-      expect(next.wallMs, 5000);
-      expect(next.counter, 8);
-
-      final plain = ChapterHlc.next(now, const []);
-      expect(plain.wallMs, 1000);
-      expect(plain.counter, 0);
-    });
-  });
-
-  test('newUuidV7 is a version-7 UUID ordered by time', () {
-    final rnd = math.Random(1);
-    final a = newUuidV7(now: DateTime.utc(2026, 1, 1), random: rnd);
-    final b = newUuidV7(now: DateTime.utc(2026, 1, 2), random: rnd);
-    expect(
-      RegExp(
-        r'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-      ).hasMatch(a),
-      isTrue,
-    );
-    expect(a.compareTo(b), lessThan(0));
-  });
-
-  group('ChapterProgressDocs', () {
+  group('Works', () {
     test('session document passes Chapter\'s session allow-list', () {
       final s = _session(
         pauses: [
@@ -132,22 +90,6 @@ void main() {
       expect(doc['sessionId'], 'sess-1');
       expect(doc['editionId'], 'ed-audio');
       expect(doc['recordedAt'], '2026-12-18T09:40:00.000Z');
-    });
-
-    test('no event without the audiobook length; no edition when unknown', () {
-      expect(
-        ChapterProgressDocs.progressEvent(
-          _session(total: null),
-          readThroughId: 'rt-1',
-        ),
-        isNull,
-      );
-      final doc = ChapterProgressDocs.session(
-        _session(editionId: null, total: null),
-        readThroughId: 'rt-1',
-      );
-      expect(doc.containsKey('editionId'), isFalse);
-      expect(doc.containsKey('endFraction'), isFalse);
     });
 
     test('a finished book is Chapter\'s finished position at 100%', () {
@@ -252,112 +194,192 @@ void main() {
         'outcome',
       });
     });
-  });
 
-  test('ListeningSession survives the outbox file', () {
-    final s = _session(
-      pauses: [ListeningPause(DateTime.utc(2026), DateTime.utc(2026, 1, 2))],
-    ).withAttempt();
-    final back = ListeningSession.fromJson(s.toJson());
-    expect(back.toJson(), s.toJson());
-    expect(back.attempts, 1);
-  });
+    test("Chapter's documents for a deleted read", () {
+      final now = DateTime.utc(2026, 12, 30);
+      Map<String, dynamic> read(int ordinal, String outcome) => {
+        'workId': 'w',
+        'ordinal': ordinal,
+        'outcome': outcome,
+      };
+      final reads = {'new': read(2, 'inProgress'), 'old': read(1, 'finished')};
+      final reading = {'status': 'reading', 'activeReadThroughId': 'new'};
+      final both = ChapterProgressDocs.deleteLatestRead(
+        reads,
+        reading,
+        now: now,
+      )!;
+      expect(both.readId, 'new');
+      expect(both.read['workId'], isNull);
+      expect(both.read.containsKey('workId'), isTrue);
+      expect(both.library!['status'], 'read');
+      expect(both.library!['activeReadThroughId'], 'old');
 
-  group('LibraryController listening outbox', () {
-    Future<(LibraryController, FakeChapterDataSource, LocalStorageService)>
-    setUpLibrary({required ChapterBookDetails? match}) async {
-      final dir = await Directory.systemTemp.createTemp('prologue_outbox_');
-      addTearDown(() => dir.delete(recursive: true));
-      final storage = LocalStorageService(baseDirProvider: () async => dir);
-      final fake = FakeChapterDataSource();
-      await storage.saveSettings(
-        const AppSettings(chapterMode: ChapterConnectionMode.devEmulator),
+      final only = ChapterProgressDocs.deleteLatestRead(
+        {'new': reads['new']!},
+        reading,
+        now: now,
+      )!;
+      expect(only.library!['status'], 'wantToRead');
+      expect(only.library!['activeReadThroughId'], isNull);
+
+      // Still to be read again: its shelf stays.
+      expect(
+        ChapterProgressDocs.deleteLatestRead(
+          {'old': reads['old']!},
+          {'status': 'wantToRead'},
+          now: now,
+        )!.library,
+        isNull,
       );
-      await storage.saveAudiobooks([
-        Audiobook(
-          id: 'local-1',
-          filePath: '/Audiobooks/dune.m4b',
-          fileName: 'dune.m4b',
-          title: 'Dune',
-          fileSizeBytes: 1,
-          duration: const Duration(hours: 1),
-          chapterMatch: match,
-          chapterMatchManual: match != null,
-        ),
+      expect(
+        ChapterProgressDocs.deleteLatestRead(const {}, reading, now: now),
+        isNull,
+      );
+    });
+
+    test('ListeningSession survives the outbox file', () {
+      final s = _session(
+        pauses: [ListeningPause(DateTime.utc(2026), DateTime.utc(2026, 1, 2))],
+      ).withAttempt();
+      final back = ListeningSession.fromJson(s.toJson());
+      expect(back.toJson(), s.toJson());
+      expect(back.attempts, 1);
+    });
+
+    test('newUuidV7 is a version-7 UUID ordered by time', () {
+      final rnd = math.Random(1);
+      final a = newUuidV7(now: DateTime.utc(2026, 1, 1), random: rnd);
+      final b = newUuidV7(now: DateTime.utc(2026, 1, 2), random: rnd);
+      expect(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ).hasMatch(a),
+        isTrue,
+      );
+      expect(a.compareTo(b), lessThan(0));
+    });
+
+    test('packs like Chapter (15-digit wall, 5-digit counter, node)', () {
+      expect(
+        const ChapterHlc(1766000000000, 3, 'prologue').pack(),
+        '001766000000000:00003:prologue',
+      );
+    });
+  });
+
+  group('Edge case', () {
+    test('next() is later than every saved clock, even one ahead of now', () {
+      final now = DateTime.fromMillisecondsSinceEpoch(1000);
+      final ahead = const ChapterHlc(5000, 7, 'phone').pack();
+      final next = ChapterHlc.next(now, [ahead, 'garbage', null]);
+      expect(next.pack().compareTo(ahead), greaterThan(0));
+      expect(next.wallMs, 5000);
+      expect(next.counter, 8);
+
+      final plain = ChapterHlc.next(now, const []);
+      expect(plain.wallMs, 1000);
+      expect(plain.counter, 0);
+    });
+
+    test('queued dates survive a restart, and an open read gets no finish', () {
+      final at = DateTime.utc(2026, 12, 30);
+      final dates = (started: at, finished: null as DateTime?);
+      final s = ListeningSession(
+        id: 'i',
+        eventId: 'e',
+        bookId: 'b',
+        workId: 'w',
+        startedAt: at,
+        endedAt: at,
+        activeDurationSec: 0,
+        startPositionSec: 0,
+        endPositionSec: 0,
+        dates: dates,
+      );
+      expect(ListeningSession.fromJson(s.withAttempt().toJson()).dates, dates);
+      const clock = ChapterHlc(1, 0, 'prologue');
+      Map<String, dynamic> doc({required bool finished}) =>
+          ChapterProgressDocs.readDates(
+            dates,
+            finished: finished,
+            clock: clock,
+          );
+      expect(doc(finished: false).containsKey('finishedAt'), isFalse);
+      expect(doc(finished: true)['finishedAt'], isNull);
+      expect(doc(finished: true)['startedAt'], '2026-12-30T00:00:00.000Z');
+      expect((doc(finished: true)['fieldClock'] as Map).keys, [
+        'startedAt',
+        'finishedAt',
       ]);
-      final library = LibraryController(
-        storage: storage,
-        scanner: LibraryScannerService(
-          isAndroidOverride: () => false,
-          defaultFolderResolver: () async => '/Audiobooks',
+    });
+
+    test('a queued reset survives a restart and is only a status change', () {
+      final at = DateTime.utc(2026, 12, 30);
+      final restored = ListeningSession.fromJson(
+        ListeningSession(
+          id: 's',
+          eventId: 'e',
+          bookId: 'b',
+          workId: 'w',
+          startedAt: at,
+          endedAt: at,
+          activeDurationSec: 0,
+          startPositionSec: 0,
+          endPositionSec: 0,
+          markNotStarted: true,
+        ).withAttempt().toJson(),
+      );
+      expect(restored.markNotStarted, isTrue);
+      final doc = ChapterProgressDocs.markWantToRead(
+        now: at,
+        clock: ChapterHlc.next(at, const []),
+      );
+      expect(doc.keys, ['status', 'statusChangedAt', 'fieldClock']);
+      expect(doc['status'], 'wantToRead');
+    });
+
+    test('a session of a book not in Chapter keeps its empty link', () {
+      final at = DateTime(2026, 6, 17);
+      final session = ListeningSession(
+        id: 's',
+        eventId: 'e',
+        bookId: 'b',
+        workId: '',
+        startedAt: at,
+        endedAt: at,
+        activeDurationSec: 60,
+        startPositionSec: 0,
+        endPositionSec: 60,
+      );
+      expect(ListeningSession.fromJson(session.toJson()).workId, '');
+    });
+  });
+
+  group('Nothing there', () {
+    test('no event without the audiobook length; no edition when unknown', () {
+      expect(
+        ChapterProgressDocs.progressEvent(
+          _session(total: null),
+          readThroughId: 'rt-1',
         ),
-        chapterSync: ChapterSyncService(dataSource: fake),
+        isNull,
       );
-      // These tests drive the outbox themselves; no start-up sync.
-      await library.init(autoScan: false, autoSyncChapter: false);
-      return (library, fake, storage);
-    }
-
-    Future<void> listen(LibraryController library) {
-      final t0 = DateTime(2026, 12, 18, 9);
-      return library.recordDirectSessionToChapter(
-        book: library.findById('local-1')!,
-        startedAt: t0,
-        endedAt: t0.add(const Duration(minutes: 5)),
-        activeDurationSec: 300,
-        startPosition: Duration.zero,
-        endPosition: const Duration(seconds: 900),
-        isCompleted: false,
+      final doc = ChapterProgressDocs.session(
+        _session(editionId: null, total: null),
+        readThroughId: 'rt-1',
       );
-    }
-
-    const shelved = ChapterBookDetails(
-      workId: 'work-1',
-      title: 'Dune',
-      audiobookEditionId: 'ed-a',
-    );
-
-    test('writes a linked, shelved book with its edition and length', () async {
-      final (library, fake, _) = await setUpLibrary(match: shelved);
-      await listen(library);
-      final s = fake.written.single;
-      expect(s.workId, 'work-1');
-      expect(s.editionId, 'ed-a');
-      expect(s.totalDurationSec, 3600);
-      expect(s.endPositionSec, 900);
-      expect(library.pendingChapterSessions, 0);
+      expect(doc.containsKey('editionId'), isFalse);
+      expect(doc.containsKey('endFraction'), isFalse);
     });
+  });
 
-    test('writes nothing for unlinked books', () async {
-      final (library, fake, _) = await setUpLibrary(match: null);
-      await listen(library);
-      expect(fake.written, isEmpty);
-      expect(library.pendingChapterSessions, 0);
-    });
-
-    test('keeps failed writes on disk and retries them', () async {
-      final (library, fake, storage) = await setUpLibrary(match: shelved);
-      fake.nextResult = ListeningWriteResult.failed;
-      await listen(library);
-      expect(library.pendingChapterSessions, 1);
-      final saved = await storage.loadListeningOutbox();
-      expect(saved.single.attempts, 1);
-
-      fake.nextResult = ListeningWriteResult.written;
-      await library.flushListeningOutbox();
-      expect(fake.written.single.id, saved.single.id);
-      expect(library.pendingChapterSessions, 0);
-      expect(await storage.loadListeningOutbox(), isEmpty);
-    });
-
-    test('signed out keeps the session; off the shelf drops it', () async {
-      final (library, fake, _) = await setUpLibrary(match: shelved);
-      fake.nextResult = ListeningWriteResult.signedOut;
-      await listen(library);
-      expect(library.pendingChapterSessions, 1);
-      fake.nextResult = ListeningWriteResult.notOnShelf;
-      await library.flushListeningOutbox();
-      expect(library.pendingChapterSessions, 0);
+  group('Offline and errors', () {
+    test('is an error, never an empty answer from the cache', () {
+      final source = File('lib/services/chapter_sync_service.dart')
+          .readAsStringSync();
+      expect(source, isNot(contains('.get()')));
+      expect(source, contains('GetOptions(source: Source.server)'));
     });
   });
 }

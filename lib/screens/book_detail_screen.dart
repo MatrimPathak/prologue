@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/audio_parts.dart';
@@ -13,9 +14,12 @@ import '../theme/chapter_typography.dart';
 import '../theme/cover_palette.dart';
 import '../utils/duration_format.dart';
 import '../widgets/book_cover.dart';
+import '../widgets/book_heading.dart';
 import '../widgets/book_info_sheet.dart';
 import '../widgets/chapter_components.dart';
 import '../widgets/mini_player_bar.dart';
+import '../widgets/pull_to_refresh.dart';
+import '../widgets/recordings.dart';
 import '../widgets/status_menu_button.dart';
 
 /// Chapter-aligned book detail page displaying cover-derived theming, a hero
@@ -26,21 +30,27 @@ class BookDetailScreen extends StatefulWidget {
     super.key,
     required this.bookId,
     this.openedFromPlayer = false,
+    this.picked = false,
   });
 
   final String bookId;
+
+  /// Opens with [bookId]'s recording already picked, so Play needn't ask.
+  final bool picked;
   final bool openedFromPlayer;
 
   static Future<void> open(
     BuildContext context, {
     required String bookId,
     bool openedFromPlayer = false,
+    bool picked = false,
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => BookDetailScreen(
           bookId: bookId,
           openedFromPlayer: openedFromPlayer,
+          picked: picked,
         ),
       ),
     );
@@ -54,6 +64,12 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   final _scrollController = ScrollController();
   final _titleKey = GlobalKey();
   bool _titleOffScreen = false;
+
+  /// The file shown: another one once a different recording is picked.
+  late String _bookId = widget.bookId;
+
+  /// Whether the reader picked the recording shown, so Play needn't ask.
+  late bool _picked = widget.picked;
 
   @override
   void initState() {
@@ -94,11 +110,55 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     }
   }
 
+  /// Shows the details of one of the book's recordings; plays nothing.
+  void _selectRecording(RecordingFiles chosen) {
+    final (_, files) = chosen;
+    setState(() {
+      _picked = true;
+      _bookId = representativePart([
+        for (final (i, f) in files.indexed) (i + 1, f),
+      ]).id;
+    });
+    unawaited(context.read<LibraryController>().readChaptersOf(_bookId));
+    if (_titleOffScreen && _scrollController.hasClients) {
+      unawaited(
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        ),
+      );
+    }
+  }
+
+  /// Play, for a book with several recordings: the one picked here, else
+  /// asks which. Pausing never asks.
+  Future<void> _playRecordings(
+    PlayerController player,
+    Audiobook book,
+    List<RecordingFiles> recordings,
+  ) async {
+    if (player.isPlaying && player.currentBookId == book.id) {
+      return player.togglePlayPause();
+    }
+    var chosen = _picked
+        ? recordings
+              .where((r) => r.$1.id == book.chapterMatch?.recordingId)
+              .firstOrNull
+        : null;
+    if (chosen == null) {
+      chosen = await askForRecording(context, book);
+      if (chosen == null || !mounted) return;
+    }
+    final played = await playRecordingAsking(context, book, chosen);
+    if (played && mounted) _selectRecording(chosen);
+  }
+
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryController>();
     final player = context.watch<PlayerController>();
-    final book = library.findById(widget.bookId);
+    var book = library.findById(_bookId);
 
     if (book == null) {
       return Scaffold(
@@ -107,56 +167,84 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       );
     }
 
-    final isActiveBook = player.currentBookId == book.id;
+    final recordings = library.recordingsFor(book);
+    final hasChoice = recordings.where((r) => r.$2.isNotEmpty).length > 1;
+    // The file in the player stands for its recording, and for the book until
+    // another recording is picked.
+    final current = player.currentBook;
+    if (hasChoice &&
+        current != null &&
+        current.chapterMatch?.workId == book.chapterMatch?.workId &&
+        (!_picked ||
+            current.chapterMatch?.recordingId ==
+                book.chapterMatch?.recordingId)) {
+      book = current;
+    }
+
+    final shownBook = book;
+    final isActiveBook = player.currentBookId == shownBook.id;
     final isPlaying = isActiveBook && player.isPlaying;
-    final totalDuration = book.effectiveDuration;
-    final remaining = book.remainingWith(
+    final totalDuration = shownBook.effectiveDuration;
+    final remaining = shownBook.remainingWith(
       positionOverride: isActiveBook ? player.position : null,
       totalDurationOverride: isActiveBook ? player.duration : null,
     );
-    final progress = book.chapters.isNotEmpty
-        ? book.progress.clamp(0.0, 1.0)
-        : (isActiveBook &&
-                  player.duration != null &&
-                  player.duration! > Duration.zero
-              ? (player.position.inMilliseconds /
-                        player.duration!.inMilliseconds)
-                    .clamp(0.0, 1.0)
-              : book.progress.clamp(0.0, 1.0));
-    final chapter = book.chapterMatch;
+    final progress = isActiveBook
+        ? shownBook.progressAt(player.position, total: player.duration)
+        : shownBook.progress;
+    final chapter = shownBook.chapterMatch;
 
     final ownStarted =
-        book.hasStarted ||
+        shownBook.hasStarted ||
         (isActiveBook && player.position > const Duration(seconds: 1));
-    // A book split across several audio files shows the whole book's
-    // progress, with this file's live position folded in while it plays.
-    final whole = audioPartsOf(book, library.allBooks).length > 1
+    // A book split across several audio files, or with several recordings,
+    // shows the whole book's progress, with this file's live position folded
+    // in while it plays.
+    final whole =
+        recordings.isNotEmpty ||
+            audioPartsOf(shownBook, library.allBooks).length > 1
+        ? progressOfBook(
+            shownBook,
+            library.allBooks,
+            liveFraction: isActiveBook ? progress : null,
+          )
+        : null;
+    // The recording picked shows its own progress beside its Play button.
+    final own = _picked && hasChoice
         ? progressAcrossParts(
-            book,
+            shownBook,
             library.allBooks,
             liveFraction: isActiveBook ? progress : null,
           )
         : null;
     final hasStarted = ownStarted || (whole?.hasStarted ?? false);
-    final isFinished = whole?.isCompleted ?? book.isCompleted;
-    final shownProgress = whole?.fraction ?? progress;
-    final shownTotal = whole != null ? whole.total : totalDuration;
-    final shownRemaining = whole != null ? whole.remaining : remaining;
-    final progressLabel = isFinished
+    final isFinished = whole?.isCompleted ?? shownBook.isCompleted;
+    final shown = own ?? whole;
+    final shownProgress = shown?.fraction ?? progress;
+    final shownTotal = shown != null ? shown.total : totalDuration;
+    final shownRemaining = shown != null ? shown.remaining : remaining;
+    final shownFinished = own?.isCompleted ?? isFinished;
+    final shownStarted = own?.hasStarted ?? hasStarted;
+    final progressLabel = shownFinished
         ? 'Finished'
-        : !hasStarted
+        : !shownStarted
         ? 'Not started${shownTotal != null ? ' · ${formatHumanDuration(shownTotal)}' : ''}'
         : '${(shownProgress * 100).round()}% completed'
               '${shownRemaining != null && shownRemaining > Duration.zero ? ' · ${formatHumanDuration(shownRemaining)} left' : ''}';
 
+    final dates = library.datesOf(shownBook);
+    // Of the recording open here, all its files together.
+    final length = progressAcrossParts(shownBook, library.allBooks).total;
     final summaryParts = <String>[
-      if (totalDuration != null) formatHumanDuration(totalDuration),
-      if (book.displayYear != null) '${book.displayYear}',
+      ?shownBook.displaySeries,
+      if (hasChoice) ?chapter?.publisher,
+      if (length != null) formatHumanDuration(length),
+      if (shownBook.displayYear != null) '${shownBook.displayYear}',
     ];
 
     return CoverThemed(
-      coverUrl: book.displayCoverUrl,
-      coverFilePath: book.coverPath,
+      coverUrl: shownBook.displayCoverUrl,
+      coverFilePath: shownBook.coverPath,
       child: Builder(
         builder: (themedContext) {
           final theme = Theme.of(themedContext);
@@ -165,7 +253,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
             appBar: AppBar(
               title: _titleOffScreen
                   ? Text(
-                      book.displayTitle,
+                      shownBook.displayTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleLarge?.copyWith(
@@ -173,232 +261,272 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                       ),
                     )
                   : null,
+              actions: [
+                StatusMenuButton(
+                  menuKey: const Key('book-detail-menu'),
+                  isFinished: isFinished,
+                  isNotStarted: !hasStarted,
+                  onMarkFinished: () => player.markWholeBookFinished(shownBook),
+                  onMarkNotStarted: () =>
+                      player.markWholeBookNotStarted(shownBook),
+                ),
+                const SizedBox(width: ChapterSpacing.sm),
+              ],
             ),
             body: DefaultTabController(
               length: 3,
-              child: NestedScrollView(
-                controller: _scrollController,
-                headerSliverBuilder: (innerContext, _) => [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      ChapterSpacing.gutter,
-                      ChapterSpacing.xs,
-                      ChapterSpacing.gutter,
-                      ChapterSpacing.lg,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Center(
-                            child: BookCover(
-                              key: const Key('book-detail-cover'),
-                              book: book,
-                              size: book.defaultCoverAspectRatio >= 0.9
-                                  ? 216
-                                  : 176,
-                              maxWidth: 216,
-                              maxHeight: 264,
-                              borderRadius: ChapterRadius.cover,
-                            ),
-                          ),
-                          const SizedBox(height: ChapterSpacing.xl),
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              key: _titleKey,
-                              book.displayTitle,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.displayMedium?.copyWith(
-                                fontFamily: ChapterTypography.serif,
+              child: PullToRefresh(
+                depth: 2,
+                canPull: () => _scrollController.offset <= 0,
+                child: NestedScrollView(
+                  controller: _scrollController,
+                  headerSliverBuilder: (innerContext, _) => [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(
+                        ChapterSpacing.gutter,
+                        ChapterSpacing.xs,
+                        ChapterSpacing.gutter,
+                        ChapterSpacing.lg,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: EnlargingCover(
+                                book: shownBook,
+                                cover: BookCover(
+                                  key: const Key('book-detail-cover'),
+                                  book: shownBook,
+                                  size: shownBook.defaultCoverAspectRatio >= 0.9
+                                      ? 216
+                                      : 176,
+                                  maxWidth: 216,
+                                  maxHeight: 264,
+                                  borderRadius: ChapterRadius.cover,
+                                ),
                               ),
                             ),
-                          ),
-                          if (book.displaySubtitle != null &&
-                              book.displaySubtitle!.isNotEmpty) ...[
+                            const SizedBox(height: ChapterSpacing.lg),
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                key: _titleKey,
+                                shownBook.displayTitle,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.headlineLarge?.copyWith(
+                                  fontFamily: ChapterTypography.serif,
+                                ),
+                              ),
+                            ),
+                            if (shownBook.displaySubtitle case final subtitle?
+                                when subtitle.isNotEmpty)
+                              SubtitleLine(
+                                key: const Key('book-detail-subtitle'),
+                                subtitle,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w400,
+                                  color: colors.inkMuted,
+                                ),
+                              ),
                             const SizedBox(height: ChapterSpacing.xs),
-                            Text(
-                              book.displaySubtitle!,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontStyle: FontStyle.italic,
-                                fontWeight: FontWeight.w400,
-                                color: colors.inkMuted,
+                            Text.rich(
+                              key: const Key('book-detail-people'),
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: shownBook.displayAuthor,
+                                    style: TextStyle(
+                                      color: colors.accent,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (shownBook.displayNarrator != null)
+                                    TextSpan(
+                                      text:
+                                          ' · read by ${shownBook.displayNarrator}',
+                                    ),
+                                ],
                               ),
-                            ),
-                          ],
-                          const SizedBox(height: ChapterSpacing.xs),
-                          Text(
-                            book.displayAuthor,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: colors.accent,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          if (book.displayNarrator != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              'Narrated by ${book.displayNarrator}',
                               textAlign: TextAlign.center,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colors.inkMuted,
-                              ),
+                              style: theme.textTheme.bodyLarge,
                             ),
-                          ],
-                          if (book.displaySeries != null) ...[
-                            const SizedBox(height: ChapterSpacing.xs),
-                            Text(
-                              book.displaySeries!,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colors.inkMuted,
-                                fontWeight: FontWeight.w500,
+                            if (summaryParts.isNotEmpty) ...[
+                              const SizedBox(height: ChapterSpacing.xs),
+                              Text(
+                                key: const Key('book-detail-facts'),
+                                summaryParts.join(' · '),
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.inkMuted,
+                                ),
                               ),
-                            ),
-                          ],
-                          if (summaryParts.isNotEmpty) ...[
-                            const SizedBox(height: ChapterSpacing.xs),
-                            Text(
-                              summaryParts.join(' · '),
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colors.inkMuted,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: ChapterSpacing.xl),
-                          ChapterCard(
-                            padding: const EdgeInsets.all(ChapterSpacing.md),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        progressLabel,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w500,
-                                              color: colors.ink,
+                            ],
+                            const SizedBox(height: ChapterSpacing.lg),
+                            ChapterCard(
+                              padding: const EdgeInsets.all(ChapterSpacing.md),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          progressLabel,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w500,
+                                                color: colors.ink,
+                                              ),
+                                        ),
+                                        if (shownStarted) ...[
+                                          const SizedBox(height: 8),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              ChapterRadius.pill,
                                             ),
-                                      ),
-                                      if (hasStarted) ...[
-                                        const SizedBox(height: 8),
-                                        ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                            ChapterRadius.pill,
+                                            child: LinearProgressIndicator(
+                                              value: shownFinished
+                                                  ? 1.0
+                                                  : shownProgress,
+                                              minHeight: 7,
+                                            ),
                                           ),
-                                          child: LinearProgressIndicator(
-                                            value: isFinished
-                                                ? 1.0
-                                                : shownProgress,
-                                            minHeight: 7,
-                                          ),
-                                        ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: ChapterSpacing.md),
-                                SizedBox(
-                                  width: 48,
-                                  height: 48,
-                                  child: IconButton.filled(
-                                    key: const Key('book-detail-play-button'),
-                                    tooltip: isPlaying ? 'Pause' : 'Play',
-                                    style: IconButton.styleFrom(
-                                      backgroundColor: colors.accent,
-                                      foregroundColor: colors.paper,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(
-                                          ChapterRadius.lg,
+                                  const SizedBox(width: ChapterSpacing.md),
+                                  SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: IconButton.filled(
+                                      key: const Key('book-detail-play-button'),
+                                      tooltip: isPlaying ? 'Pause' : 'Play',
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: colors.accent,
+                                        foregroundColor: colors.paper,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            ChapterRadius.lg,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    iconSize: 26,
-                                    onPressed: () =>
-                                        _togglePlayForBook(player, book),
-                                    icon: Icon(
-                                      isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
+                                      iconSize: 26,
+                                      onPressed: () => hasChoice
+                                          ? _playRecordings(
+                                              player,
+                                              shownBook,
+                                              recordings,
+                                            )
+                                          : _togglePlayForBook(
+                                              player,
+                                              shownBook,
+                                            ),
+                                      icon: Icon(
+                                        isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (chapter != null && library.hasChapterApp) ...[
-                            const SizedBox(height: ChapterSpacing.md),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: () =>
-                                    library.openInChapter(chapter.workId),
-                                icon: const Icon(
-                                  Icons.open_in_new_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Open in Chapter'),
+                                ],
                               ),
                             ),
+                            if (recordings.length > 1)
+                              Column(
+                                key: const Key('book-detail-recordings'),
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const _SectionHeading('Recordings'),
+                                  RecordingCovers(
+                                    book: shownBook,
+                                    keyPrefix: 'recording',
+                                    selectedId: chapter?.recordingId,
+                                    onTap: _selectRecording,
+                                  ),
+                                ],
+                              ),
+                            _BookActions(book: shownBook, library: library),
                           ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  SliverPersistentHeader(
-                    pinned: true,
-                    delegate: _TabBarHeaderDelegate(
-                      backgroundColor: theme.scaffoldBackgroundColor,
-                      tabBar: TabBar(
-                        padding: const EdgeInsets.fromLTRB(
-                          ChapterSpacing.gutter,
-                          0,
-                          ChapterSpacing.gutter,
-                          ChapterSpacing.sm,
                         ),
-                        labelPadding: const EdgeInsets.symmetric(horizontal: 8),
-                        tabs: const [
-                          Tab(key: Key('book-detail-tab-about'), text: 'About'),
-                          Tab(
-                            key: Key('book-detail-tab-chapters'),
-                            text: 'Chapters',
-                          ),
-                          Tab(
-                            key: Key('book-detail-tab-series'),
-                            text: 'In this series',
-                          ),
-                        ],
                       ),
                     ),
-                  ),
-                ],
-                body: TabBarView(
-                  children: [
-                    _AboutTabBody(
-                      book: book,
-                      library: library,
-                      totalDuration: totalDuration,
-                      chapter: chapter,
-                    ),
-                    _ChaptersTabBody(
-                      book: book,
-                      library: library,
-                      player: player,
-                    ),
-                    _SeriesTabBody(
-                      book: book,
-                      library: library,
-                      openedFromPlayer: widget.openedFromPlayer,
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _TabBarHeaderDelegate(
+                        backgroundColor: theme.scaffoldBackgroundColor,
+                        tabBar: TabBar(
+                          padding: const EdgeInsets.fromLTRB(
+                            ChapterSpacing.gutter,
+                            0,
+                            ChapterSpacing.gutter,
+                            ChapterSpacing.sm,
+                          ),
+                          labelPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                          ),
+                          tabs: const [
+                            Tab(
+                              key: Key('book-detail-tab-about'),
+                              text: 'About',
+                            ),
+                            Tab(
+                              key: Key('book-detail-tab-chapters'),
+                              text: 'Chapters',
+                            ),
+                            Tab(
+                              key: Key('book-detail-tab-series'),
+                              text: 'In this series',
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
+                  body: TabBarView(
+                    children: [
+                      _AboutTabBody(
+                        book: shownBook,
+                        library: library,
+                        totalDuration: length,
+                        chapter: chapter,
+                        readDates:
+                            hasStarted ||
+                                dates.started != null ||
+                                dates.finished != null
+                            ? _ReadDatesRow(
+                                key: const Key('book-detail-dates'),
+                                dates: dates,
+                                isFinished:
+                                    isFinished || dates.finished != null,
+                                onChanged: (dates) =>
+                                    library.setDates(shownBook, dates),
+                                onFinish: (dates) async {
+                                  await player.markWholeBookFinished(shownBook);
+                                  await library.setDates(shownBook, dates);
+                                },
+                                onDelete: () => player.deleteRead(shownBook),
+                              )
+                            : null,
+                      ),
+                      _ChaptersTabBody(
+                        book: shownBook,
+                        library: library,
+                        player: player,
+                      ),
+                      _SeriesTabBody(
+                        book: shownBook,
+                        library: library,
+                        openedFromPlayer: widget.openedFromPlayer,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -410,6 +538,386 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       ),
     );
   }
+}
+
+/// Under Play: save a streamed book on the phone, and open it in Chapter.
+/// Beside each other, or one above the other with very large letters.
+class _BookActions extends StatelessWidget {
+  const _BookActions({required this.book, required this.library});
+
+  final Audiobook book;
+  final LibraryController library;
+
+  Future<void> _confirmRemove(BuildContext context) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Remove the download?'),
+        content: Text(
+          'This frees ${formatFileSize(book.fileSizeBytes)} on this phone. '
+          'Your place stays, and the book still plays with a connection.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('drive-remove-download'),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (sure == true) await library.removeDownload(book.id);
+  }
+
+  Widget _offline(BuildContext context) {
+    if (book.isDownloaded) {
+      return _ActionButton(
+        key: const Key('drive-downloaded'),
+        icon: const Icon(Icons.download_done_rounded, size: 18),
+        label: 'Downloaded',
+        onPressed: () => _confirmRemove(context),
+      );
+    }
+    if (library.isDownloading(book.id)) {
+      final done = library.downloadProgress(book.id);
+      return _ActionButton(
+        key: const Key('drive-cancel-download'),
+        icon: SizedBox.square(
+          dimension: 16,
+          child: CircularProgressIndicator(value: done, strokeWidth: 2),
+        ),
+        label: done == null ? 'Cancel' : 'Cancel · ${(done * 100).floor()}%',
+        onPressed: () => library.cancelDownload(book.id),
+      );
+    }
+    return _ActionButton(
+      key: const Key('drive-download'),
+      icon: const Icon(Icons.download_rounded, size: 18),
+      label: 'Download',
+      onPressed: () => library.downloadBook(book.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chapter = book.chapterMatch;
+    final buttons = [
+      if (book.isDrive) _offline(context),
+      if (chapter != null && library.hasChapterApp)
+        _ActionButton(
+          key: const Key('open-in-chapter'),
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: 'Open in Chapter',
+          onPressed: () => openBookInChapter(context, chapter.workId),
+        ),
+    ];
+    if (buttons.isEmpty) return const SizedBox.shrink();
+    final error =
+        book.isDrive && !book.isDownloaded && !library.isDownloading(book.id)
+        ? library.downloadErrorFor(book.id)
+        : null;
+    final letters = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return Padding(
+      padding: const EdgeInsets.only(top: ChapterSpacing.md),
+      child: LayoutBuilder(
+        builder: (context, box) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: ChapterSpacing.sm,
+          children: [
+            if (box.maxWidth / letters >= 300)
+              Row(
+                spacing: ChapterSpacing.sm,
+                children: [for (final b in buttons) Expanded(child: b)],
+              )
+            else
+              ...buttons,
+            if (error != null)
+              Text(
+                error,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// An outlined button whose words shrink rather than wrap in half a line.
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    super.key,
+  });
+
+  final Widget icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: ChapterSpacing.sm),
+    ),
+    onPressed: onPressed,
+    icon: icon,
+    label: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
+  );
+}
+
+/// The latest read in one line, as in Chapter: when it was started and
+/// finished (tap either to set, change or remove it), and a button that
+/// deletes the read.
+class _ReadDatesRow extends StatelessWidget {
+  const _ReadDatesRow({
+    super.key,
+    required this.dates,
+    required this.isFinished,
+    required this.onChanged,
+    required this.onFinish,
+    required this.onDelete,
+  });
+
+  final ReadDates dates;
+  final bool isFinished;
+  final ValueChanged<ReadDates> onChanged;
+
+  /// Given a finish date while unfinished: that finishes the book.
+  final ValueChanged<ReadDates> onFinish;
+  final VoidCallback onDelete;
+
+  Future<void> _confirmDelete(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete this read?'),
+        content: const Text(
+          'Its dates, your place and the finished chapters are cleared, here '
+          'and in Chapter. If the book has no other finished read, it goes '
+          'back to not started. Your listening time stays.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Delete this read'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    onDelete();
+    messenger.showSnackBar(const SnackBar(content: Text('Read deleted')));
+  }
+
+  /// Asks for a new date, and answers `(null,)` to remove it or null when
+  /// nothing changes.
+  Future<(DateTime?,)?> _ask(
+    BuildContext context, {
+    required String title,
+    required DateTime? current,
+    required DateTime last,
+  }) async {
+    if (current != null) {
+      final remove = await showModalBottomSheet<bool>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                child: Text(title, style: Theme.of(sheet).textTheme.titleLarge),
+              ),
+              ListTile(
+                leading: const Icon(Icons.calendar_month_outlined),
+                title: const Text('Choose a date'),
+                onTap: () => Navigator.of(sheet).pop(false),
+              ),
+              ListTile(
+                leading: const Icon(Icons.event_busy_outlined),
+                title: const Text('Remove the date'),
+                onTap: () => Navigator.of(sheet).pop(true),
+              ),
+              const SizedBox(height: ChapterSpacing.sm),
+            ],
+          ),
+        ),
+      );
+      if (remove == null || !context.mounted) return null;
+      if (remove) return (null,);
+    }
+    final shown = current?.toLocal();
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: DateTime(1900),
+      lastDate: last,
+      initialDate: shown != null && !shown.isAfter(last) ? shown : last,
+    );
+    if (picked == null) return null;
+    // Midday, so the date stays the same in nearby time zones; never later
+    // than now.
+    final midday = DateTime(picked.year, picked.month, picked.day, 12);
+    final now = DateTime.now();
+    return (midday.isAfter(now) ? now : midday,);
+  }
+
+  Future<void> _changeStart(BuildContext context) async {
+    final answer = await _ask(
+      context,
+      title: 'When did you start it?',
+      current: dates.started,
+      last: dates.finished?.toLocal() ?? DateTime.now(),
+    );
+    if (answer != null) {
+      onChanged((started: answer.$1, finished: dates.finished));
+    }
+  }
+
+  Future<void> _changeFinish(BuildContext context) async {
+    final answer = await _ask(
+      context,
+      title: 'When did you finish it?',
+      current: dates.finished,
+      last: DateTime.now(),
+    );
+    if (answer == null) return;
+    final set = (started: dates.started, finished: answer.$1);
+    isFinished ? onChanged(set) : onFinish(set);
+  }
+
+  /// "Mar 3 → Mar 19, 2025" (the year once when both have the same), and the
+  /// same to be read aloud. As on Chapter's book page.
+  (String, String) get _text {
+    final started = dates.started?.toLocal();
+    final finished = isFinished ? dates.finished?.toLocal() : null;
+    (String, String) only(String text) => (text, text);
+    if (finished != null && started == null) {
+      return only('Finished ${formatDate(finished)}');
+    }
+    if (finished != null && DateUtils.isSameDay(started, finished)) {
+      return only(formatDate(finished));
+    }
+    if (isFinished && started == null) return only('Dates not set');
+    final start = started == null
+        ? 'Start not set'
+        : started.year == finished?.year
+        ? DateFormat.MMMd().format(started)
+        : formatDate(started);
+    final end = !isFinished
+        ? 'now'
+        : finished == null
+        ? 'finish not set'
+        : formatDate(finished);
+    return ('$start → $end', '$start to $end');
+  }
+
+  Future<void> _open(BuildContext context) async {
+    final error = Theme.of(context).colorScheme.error;
+    String day(DateTime? at) => at == null ? 'Not set' : formatDate(at);
+    final run = await showModalBottomSheet<Future<void> Function(BuildContext)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'Reading dates',
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+              ),
+              ListTile(
+                key: const Key('book-detail-started'),
+                leading: const Icon(Icons.today_outlined),
+                title: const Text('Started'),
+                subtitle: Text(day(dates.started)),
+                trailing: const Icon(Icons.edit_outlined, size: 20),
+                onTap: () => Navigator.of(sheet).pop(_changeStart),
+              ),
+              ListTile(
+                key: const Key('book-detail-finished'),
+                leading: const Icon(Icons.event_available_outlined),
+                title: const Text('Finished'),
+                subtitle: Text(
+                  isFinished ? day(dates.finished) : 'Not finished',
+                ),
+                trailing: const Icon(Icons.edit_outlined, size: 20),
+                onTap: () => Navigator.of(sheet).pop(_changeFinish),
+              ),
+              const Divider(indent: 16, endIndent: 16),
+              ListTile(
+                key: const Key('book-detail-delete-read'),
+                leading: const Icon(Icons.delete_outline_rounded),
+                title: const Text('Delete this read'),
+                iconColor: error,
+                textColor: error,
+                onTap: () => Navigator.of(sheet).pop(_confirmDelete),
+              ),
+              const SizedBox(height: ChapterSpacing.sm),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (run != null && context.mounted) await run(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (text, spoken) = _text;
+    return ChapterCard(
+      onTap: () => _open(context),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              semanticsLabel: spoken,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+          ),
+          Icon(
+            Icons.chevron_right_rounded,
+            color: context.chapterColors.inkMuted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every recording of the book, each with who reads it, its length and how
+/// far it was listened to. Tapping one plays it.
+/// Opens [workId]'s page in Chapter, and says so when it can't.
+Future<void> openBookInChapter(BuildContext context, String workId) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final opened = await context.read<LibraryController>().openInChapter(workId);
+  if (opened) return;
+  messenger.showSnackBar(
+    const SnackBar(
+      content: Text(
+        "Couldn't open this book in Chapter. Update Chapter and try again.",
+      ),
+    ),
+  );
 }
 
 class _SectionHeading extends StatelessWidget {
@@ -553,12 +1061,16 @@ class _AboutTabBody extends StatelessWidget {
     required this.library,
     required this.totalDuration,
     required this.chapter,
+    required this.readDates,
   });
 
   final Audiobook book;
   final LibraryController library;
   final Duration? totalDuration;
   final ChapterBookDetails? chapter;
+
+  /// When it was listened to; null while it hasn't been started.
+  final Widget? readDates;
 
   @override
   Widget build(BuildContext context) {
@@ -568,11 +1080,6 @@ class _AboutTabBody extends StatelessWidget {
         book.displayDescription != null &&
         book.displayDescription!.trim().isNotEmpty;
     final audioParts = audioPartsOf(book, library.allBooks);
-    Duration? partsTotal = Duration.zero;
-    for (final (_, p) in audioParts) {
-      final d = p.effectiveDuration;
-      partsTotal = d == null || partsTotal == null ? null : partsTotal + d;
-    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -652,7 +1159,7 @@ class _AboutTabBody extends StatelessWidget {
                   label: 'Parts',
                   value:
                       'Part ${audioParts.firstWhere((p) => p.$2.id == book.id).$1} of ${audioParts.length}'
-                      '${partsTotal != null ? ' · ${formatClockDuration(partsTotal)} in all' : ''}',
+                      '${totalDuration != null ? ' · ${formatClockDuration(totalDuration!)} in all' : ''}',
                 ),
               if (book.displayYear != null)
                 _DetailFactRow(
@@ -691,64 +1198,65 @@ class _AboutTabBody extends StatelessWidget {
             ],
           ),
         ),
-        if (book.isDrive) ...[
-          const _SectionHeading('Listening offline'),
-          _DriveCard(book: book, library: library),
+        if (readDates != null) ...[
+          const _SectionHeading('Reading dates'),
+          readDates!,
         ],
-        const _SectionHeading('Chapter Link'),
-        ChapterCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    chapter != null
-                        ? Icons.cloud_done_rounded
-                        : Icons.link_rounded,
-                    color: colors.accent,
-                  ),
-                  const SizedBox(width: ChapterSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      chapter != null
-                          ? 'Linked to "${chapter!.title}"'
-                          : 'Link to Chapter Book',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: ChapterSpacing.sm),
-              if (chapter != null) ...[
-                if (chapter!.readingStatus != null || chapter!.rating != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: ChapterSpacing.sm),
-                    child: Text(
-                      [
-                        if (chapter!.readingStatus != null)
-                          chapter!.readingStatus!,
-                        if (chapter!.rating != null) '${chapter!.rating}★',
-                      ].join(' · '),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.inkMuted,
-                      ),
-                    ),
-                  ),
-                Wrap(
-                  spacing: ChapterSpacing.sm,
-                  runSpacing: ChapterSpacing.xs,
+        // A streamed book's link is set in Chapter's admin site, and its
+        // buttons are at the top of the page.
+        if (!book.isDrive) ...[
+          const _SectionHeading('Chapter Link'),
+          ChapterCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    if (library.hasChapterApp)
-                      FilledButton.tonalIcon(
-                        onPressed: () => library.openInChapter(chapter!.workId),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: const Text('Open in Chapter'),
+                    Icon(
+                      chapter != null
+                          ? Icons.cloud_done_rounded
+                          : Icons.link_rounded,
+                      color: colors.accent,
+                    ),
+                    const SizedBox(width: ChapterSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        chapter != null
+                            ? 'Linked to "${chapter!.title}"'
+                            : 'Link to Chapter Book',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    // A Drive book's link is set in Chapter's admin site.
-                    if (!book.isDrive) ...[
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ChapterSpacing.sm),
+                if (chapter != null) ...[
+                  if (chapter!.statusLabel != null || chapter!.rating != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: ChapterSpacing.sm),
+                      child: Text(
+                        [
+                          ?chapter!.statusLabel,
+                          if (chapter!.rating != null) '${chapter!.rating}★',
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.inkMuted,
+                        ),
+                      ),
+                    ),
+                  Wrap(
+                    spacing: ChapterSpacing.sm,
+                    runSpacing: ChapterSpacing.xs,
+                    children: [
+                      if (library.hasChapterApp)
+                        FilledButton.tonalIcon(
+                          onPressed: () =>
+                              openBookInChapter(context, chapter!.workId),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: const Text('Open in Chapter'),
+                        ),
                       OutlinedButton.icon(
                         onPressed: () =>
                             openChapterPickerDialog(context, library, book),
@@ -760,30 +1268,30 @@ class _AboutTabBody extends StatelessWidget {
                         child: const Text('Unlink'),
                       ),
                     ],
+                  ),
+                ] else ...[
+                  Text(
+                    library.chapterBooks.isEmpty
+                        ? 'Connect Chapter in Settings to sync descriptions, series, genres, and audiobook cover art.'
+                        : 'Not linked yet. Link this track to a book from your Chapter library.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.inkMuted,
+                    ),
+                  ),
+                  if (library.chapterBooks.isNotEmpty) ...[
+                    const SizedBox(height: ChapterSpacing.sm),
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          openChapterPickerDialog(context, library, book),
+                      icon: const Icon(Icons.menu_book_rounded),
+                      label: const Text('Link with Chapter Book'),
+                    ),
                   ],
-                ),
-              ] else ...[
-                Text(
-                  library.chapterBooks.isEmpty
-                      ? 'Connect Chapter in Settings to sync descriptions, series, genres, and audiobook cover art.'
-                      : 'Not linked yet. Link this track to a book from your Chapter library.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.inkMuted,
-                  ),
-                ),
-                if (library.chapterBooks.isNotEmpty) ...[
-                  const SizedBox(height: ChapterSpacing.sm),
-                  FilledButton.tonalIcon(
-                    onPressed: () =>
-                        openChapterPickerDialog(context, library, book),
-                    icon: const Icon(Icons.menu_book_rounded),
-                    label: const Text('Link with Chapter Book'),
-                  ),
                 ],
               ],
-            ],
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -825,6 +1333,7 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
     };
 
     if (parts.length > 1) {
+      final lengths = partLengths([for (final (_, p) in parts) p]);
       // One book in several files (Binding 13 Part 1 and Part 2): every
       // part, with its chapters, this one included.
       return ListView(
@@ -843,12 +1352,13 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
               fontWeight: FontWeight.w600,
             ),
           ),
-          for (final (number, part) in parts) ...[
+          for (final (i, (number, part)) in parts.indexed) ...[
             const SizedBox(height: ChapterSpacing.lg),
             _partHeader(
               context,
               number,
               part,
+              length: lengths[i],
               expanded: open.contains(part.id),
             ),
             if (!open.contains(part.id))
@@ -984,12 +1494,12 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
     BuildContext context,
     int number,
     Audiobook part, {
+    required Duration? length,
     required bool expanded,
   }) {
     final theme = Theme.of(context);
     final colors = context.chapterColors;
     final isThis = part.id == book.id;
-    final length = part.effectiveDuration;
     final facts = [
       if (length != null) formatHumanDuration(length),
       if (part.chapters.isNotEmpty)
@@ -1082,16 +1592,9 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
       }
     }
 
-    var currentFraction = 0.0;
-    var currentRel = Duration.zero;
-    if (isCurrent && chDur > Duration.zero) {
-      final rawRel = activePos - chStart;
-      currentRel = rawRel.isNegative
-          ? Duration.zero
-          : (rawRel > chDur ? chDur : rawRel);
-      currentFraction = (currentRel.inMilliseconds / chDur.inMilliseconds)
-          .clamp(0.0, 1.0);
-    }
+    final heard = chDur > Duration.zero
+        ? book.chapterPlaceAt(idx, activePos, total: totalDuration)
+        : Duration.zero;
 
     return ChapterCard(
       padding: EdgeInsets.zero,
@@ -1127,32 +1630,18 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
             fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
-        subtitle: isCurrent
-            ? Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      chDur > Duration.zero
-                          ? '${formatClockDuration(currentRel)} / ${formatClockDuration(chDur)} • ${(currentFraction * 100).round()}%'
-                          : 'Current chapter',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.accent,
-                      ),
-                    ),
-                    if (chDur > Duration.zero) ...[
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(ChapterRadius.pill),
-                        child: LinearProgressIndicator(
-                          value: currentFraction,
-                          minHeight: 4,
-                        ),
-                      ),
-                    ],
-                  ],
+        subtitle: isCurrent && chDur == Duration.zero
+            ? Text(
+                'Current chapter',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.accent,
                 ),
+              )
+            : isCurrent || (!isCompleted && heard > Duration.zero)
+            ? ChapterPlaceProgress(
+                heard: heard,
+                length: chDur,
+                color: isCurrent ? colors.accent : null,
               )
             : isCompleted
             ? Text(
@@ -1180,8 +1669,7 @@ class _ChaptersTabBodyState extends State<_ChaptersTabBody> {
                     : 'book-detail-chapter-menu-$keyPrefix-$idx',
               ),
               isFinished: isCompleted,
-              isNotStarted:
-                  !isCompleted && (!isCurrent || currentRel == Duration.zero),
+              isNotStarted: !isCompleted && heard == Duration.zero,
               areThisAndPreviousFinished: areThisAndPreviousFinished,
               onMarkFinished: () =>
                   player.setChapterStatus(book, idx, finished: true),
@@ -1255,8 +1743,12 @@ class _SeriesEntry {
       ? _SeriesState.inLibrary
       : _SeriesState.notInLibrary;
 
+  /// Of a book with several recordings: the one that is furthest.
+  double? bookProgress;
+
   /// How far through the audiobook, across all its parts.
   double get progress {
+    if (bookProgress case final progress?) return progress;
     if (_audio.isEmpty) return 0;
     var total = 0;
     var heard = 0.0;
@@ -1274,13 +1766,12 @@ class _SeriesEntry {
 
   /// The part to open: the one being listened to, else the first unfinished.
   Audiobook? get nextPart {
-    for (final (_, b) in _audio) {
-      if (b.isInProgress) return b;
+    if (_audio.isEmpty || _audio.every((e) => e.$2.isCompleted)) {
+      return localBook;
     }
-    for (final (_, b) in _audio) {
-      if (!b.isCompleted) return b;
-    }
-    return localBook;
+    return representativePart([
+      for (final (i, (_, b)) in _audio.indexed) (i + 1, b),
+    ]);
   }
 
   int? get year => chapterBook?.firstPublishedYear ?? localBook?.displayYear;
@@ -1296,8 +1787,7 @@ class _SeriesEntry {
   Duration? get duration {
     if (_audio.isNotEmpty) {
       var sum = Duration.zero;
-      for (final (_, b) in _audio) {
-        final d = b.effectiveDuration;
+      for (final d in partLengths([for (final (_, b) in _audio) b])) {
         if (d == null || d <= Duration.zero) return null;
         sum += d;
       }
@@ -1382,7 +1872,7 @@ class _SeriesTabBody extends StatelessWidget {
 
     final chapterById = {for (final c in library.chapterBooks) c.workId: c};
 
-    for (final local in library.allBooks) {
+    for (final local in withOneRecording(library.allBooks)) {
       if (_seriesNameFor(local)?.toLowerCase() != normalized) continue;
       final match = local.chapterMatch;
       final partOf = match?.partOfId;
@@ -1402,6 +1892,9 @@ class _SeriesTabBody extends StatelessWidget {
         local,
         match?.partNumber ?? filePart ?? splitAudioPart(local.title).$2,
       );
+      if (match?.recordingId != null) {
+        entry.bookProgress = library.progressOf(local).fraction;
+      }
       if (partOf != null && match != null) {
         entry.publishedParts.add(match.workId);
       }
@@ -1994,7 +2487,7 @@ class _SeriesBookCard extends StatelessWidget {
               openedFromPlayer: openedFromPlayer,
             )
           : canOpenChapter
-          ? () => library.openInChapter(entry.chapterBook!.workId)
+          ? () => openBookInChapter(context, entry.chapterBook!.workId)
           : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2183,106 +2676,6 @@ class _SeriesCoverBox extends StatelessWidget {
               errorBuilder: (_, _, _) => fallback(),
             )
           : fallback(),
-    );
-  }
-}
-
-/// A Drive book's source: streaming or saved on the phone, with a button to
-/// download it for offline listening or delete the saved copy.
-class _DriveCard extends StatelessWidget {
-  const _DriveCard({required this.book, required this.library});
-
-  final Audiobook book;
-  final LibraryController library;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = context.chapterColors;
-    final downloading = library.isDownloading(book.id);
-    final fraction = library.downloadProgress(book.id);
-    final (icon, title, body) = book.isDownloaded
-        ? (
-            Icons.download_done_rounded,
-            'Saved on this phone',
-            'Plays offline · ${formatFileSize(book.fileSizeBytes)}',
-          )
-        : downloading
-        ? (
-            Icons.downloading_rounded,
-            'Downloading…',
-            fraction == null
-                ? 'Starting'
-                : '${(fraction * 100).floor()}% · keeps streaming meanwhile',
-          )
-        : (
-            Icons.cloud_rounded,
-            'Streamed',
-            'Needs a connection while listening. Download it to listen offline.',
-          );
-    return ChapterCard(
-      key: const Key('book-detail-drive-card'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: colors.accent),
-              const SizedBox(width: ChapterSpacing.sm),
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: ChapterSpacing.xs),
-          Text(
-            body,
-            style: theme.textTheme.bodySmall?.copyWith(color: colors.inkMuted),
-          ),
-          if (downloading) ...[
-            const SizedBox(height: ChapterSpacing.sm),
-            LinearProgressIndicator(value: fraction),
-          ],
-          if (!downloading &&
-              library.downloadError != null &&
-              !book.isDownloaded)
-            Padding(
-              padding: const EdgeInsets.only(top: ChapterSpacing.sm),
-              child: Text(
-                library.downloadError!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ),
-          const SizedBox(height: ChapterSpacing.sm),
-          if (book.isDownloaded)
-            OutlinedButton.icon(
-              key: const Key('drive-remove-download'),
-              onPressed: () => library.removeDownload(book.id),
-              icon: const Icon(Icons.delete_outline_rounded),
-              label: const Text('Remove download'),
-            )
-          else if (downloading)
-            TextButton(
-              key: const Key('drive-cancel-download'),
-              onPressed: () => library.cancelDownload(book.id),
-              child: const Text('Cancel'),
-            )
-          else
-            FilledButton.tonalIcon(
-              key: const Key('drive-download'),
-              onPressed: () => library.downloadBook(book.id),
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('Download for offline'),
-            ),
-        ],
-      ),
     );
   }
 }

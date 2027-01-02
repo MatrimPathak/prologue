@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tests running</title>
+<meta name="viewport" content="width=device-width">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14161a,#eef0f3);--soft:light-dark(#5b616b,#a3aab5);--rule:light-dark(#dfe2e6,#2a303a);--field:light-dark(#0a5cff,#1c4fc4);--pass:light-dark(#007a45,#3ecf8e);--fail:light-dark(#c8171a,#ff7b78);--skip:light-dark(#8a5a00,#ffc24d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--field);color:#fff;padding:clamp(24px,4vw,48px) max(5vw,16px)}
+main{padding:24px max(5vw,16px) 64px;max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.05;font-weight:800;margin:0 0 20px;max-width:18ch}
+#apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:20px 40px}
+#apps b{display:block;font-size:22px;font-weight:800}
+#apps p{margin:2px 0 8px}
+.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#ffffff40}
+.bar i{display:block;background:#fff}.bar i.f{background:#ff4d4a}.bar i.s{background:#ffcf5c}
+#runs{margin-bottom:28px}h2{font-size:20px;margin:0 0 8px}
+#runs li{grid-template-columns:minmax(150px,auto) 1fr;border:0;padding:4px 0 12px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin-bottom:12px}
+label{font-size:14px;color:var(--soft)}
+input,select{display:block;width:100%;height:44px;font:16px Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--soft);border-radius:8px;padding:0 10px}
+:focus-visible{outline:3px solid var(--field);outline-offset:2px}
+#count{color:var(--soft);margin:0 0 8px}
+details{border-top:1px solid var(--rule)}
+summary{min-height:48px;padding:10px 0;cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-weight:600}
+summary span{color:var(--soft);font-weight:400}
+ul{list-style:none;margin:0 0 16px;padding:0}
+li{display:grid;grid-template-columns:76px 1fr 130px;gap:4px 12px;padding:7px 0;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+li small{display:block;color:var(--soft);font-size:14px}
+li em{font-style:normal;color:var(--soft);font-size:14px}
+.passed{color:var(--pass);font-weight:600}.failed{color:var(--fail);font-weight:800}.skipped{color:var(--skip);font-weight:600}
+pre{grid-column:1/-1;overflow-x:auto;font-size:13px;margin:4px 0;color:var(--fail)}
+@media(max-width:600px){#runs li{grid-template-columns:1fr}li{grid-template-columns:70px 1fr}li em{grid-column:2}}
+
+.running{color:var(--field);font-weight:800}.waiting{color:var(--soft)}
+@media(prefers-color-scheme:dark){.running{color:#8fb4ff}}
+h1{font-variant-numeric:tabular-nums}h2{margin:24px 0 8px}
+.bar{height:16px;border-radius:8px}header p{margin:0 0 12px}
+#now li,#bad li,#last li{border:0}#now{min-height:180px}
+</style></head><body>
+<header><h1 id="title">No test run yet</h1><p id="about"></p><div class="bar" id="bar"></div></header>
+<main>
+<h2>Running now</h2><ul id="now"></ul>
+<div id="badbox" hidden><h2>Failed</h2><ul id="bad"></ul></div>
+<h2>Just finished</h2><ul id="last"></ul>
+<h2>Every test</h2><div id="list"></div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const words={waiting:'Waiting',running:'Running',passed:'Passed',failed:'Failed',skipped:'Not run'};
+let run=null,at=0,cases=new Map(),info={},done=null,last=[],boxes=new Map(),lost=false;
+const li=c=>`<span class="${c.result}">${words[c.result]}</span><span>${esc(c.name)}${c.groups.length?`<small>${esc(c.groups.join(', '))}</small>`:''}</span><em>${esc(c.feature||'')}</em>${c.error?`<pre>${esc(c.error)}</pre>`:''}`;
+const put=(id,list)=>{$(id).innerHTML=list.map(c=>`<li>${li(c)}</li>`).join('')};
+const box=f=>{
+  let b=boxes.get(f);
+  if(!b){
+    const d=document.createElement('details');
+    d.innerHTML='<summary></summary><ul></ul>';
+    b={d,cases:[]};boxes.set(f,b);
+    const after=[...boxes].filter(([k])=>k>f).sort((a,b)=>a[0]<b[0]?-1:1)[0];
+    $('list').insertBefore(d,after?after[1].d:null);
+    d.open=info.quick;
+    d.addEventListener('toggle',()=>{if(d.open)b.cases.forEach(show)});
+  }
+  return b;
+};
+const show=c=>{
+  const b=box(c.feature||'Other');
+  if(!b.d.open)return;
+  if(!c.li){c.li=document.createElement('li');b.d.lastChild.append(c.li)}
+  c.li.innerHTML=li(c);
+};
+const add=c=>{cases.set(c.id,c);box(c.feature||'Other').cases.push(c);show(c)};
+const take=l=>{
+  if(l.waiting){
+    run=l.run;info=l;cases=new Map();boxes=new Map();done=null;last=[];$('list').innerHTML='';
+    for(const [id,feature,groups,name] of l.waiting)add({id,feature,groups,name,result:'waiting'});
+  }else if(l.done){
+    done=l;
+    // Known from the last run and not in this one: renamed or taken out.
+    for(const [id,c] of cases)if(c.result==='waiting'){c.li?.remove();cases.delete(id);const b=box(c.feature||'Other');b.cases=b.cases.filter(x=>x!==c);if(!b.cases.length)b.d.remove()}
+  }else{
+    let c=cases.get(l.id);
+    if(!c){c={id:l.id,feature:l.feature,groups:l.groups||[],name:l.name};c.result=l.result;add(c)}
+    c.result=l.result;c.error=l.error;show(c);
+    if(l.result!=='running')last.unshift(c);
+  }
+};
+const draw=()=>{
+  if(run===null){$('about').textContent='Tests show up here as soon as a run starts.';return}
+  const all=[...cases.values()],n=what=>all.filter(c=>c.result===what).length;
+  const over=n('passed')+n('failed')+n('skipped'),t=all.length||1,bad=n('failed');
+  $('title').textContent=done?(bad?`${bad} of ${all.length} tests failed`:done.problems.length?'The run did not finish':`All done: ${n('passed').toLocaleString()} passed`):`${over.toLocaleString()} of ${all.length.toLocaleString()} tests done`;
+  document.title=done?(bad?`${bad} failed`:'Tests done'):`${over}/${all.length} running`;
+  $('about').textContent=`${info.app}, ${info.quick?'quick run':'full run'}, started ${new Date(info.run).toLocaleTimeString([],{timeStyle:'short'})}${done?`, took ${done.seconds} s`:''}. ${n('passed')} passed, ${bad} failed, ${n('running')} running, ${n('waiting')} waiting, ${n('skipped')} not run.${done?.problems.length?' Problem: '+done.problems.join('; '):''}${lost?' Lost touch with the test page server.':''}`;
+  $('bar').innerHTML=[['',n('passed')],['f',bad],['s',n('skipped')]].map(([k,v])=>`<i class="${k}" style="width:${100*v/t}%"></i>`).join('');
+  const now=all.filter(c=>c.result==='running');
+  now.length?put('now',now.slice(0,12)):$('now').innerHTML=`<li><span></span><span>${done?'Nothing: the run is over.':'Getting the next tests ready. This takes a few seconds.'}</span></li>`;
+  $('badbox').hidden=!bad;put('bad',all.filter(c=>c.result==='failed'));
+  put('last',last.slice(0,8));
+  for(const [f,b] of boxes){
+    const k=w=>b.cases.filter(c=>c.result===w).length,r=k('running'),x=k('failed'),e=k('passed')+k('skipped')+x;
+    const text=`${esc(f)} <span>${e} of ${b.cases.length} done</span> <span class="${x?'failed':r?'running':e===b.cases.length?'passed':'waiting'}">${x?x+' failed':r?'Running':e===b.cases.length?'Passed':'Waiting'}</span>`;
+    if(b.text!==text){b.text=text;b.d.firstChild.innerHTML=text}
+  }
+};
+const next=async()=>{
+  try{
+    const r=await(await fetch(`/live?run=${run}&at=${at}`)).json();
+    lost=false;at=r.at;r.lines.forEach(take);
+    if(r.lines.length||run===null)draw();
+  }catch{if(!lost){lost=true;draw()}}
+  setTimeout(next,300);
+};
+next();
+}
+</script></body></html>

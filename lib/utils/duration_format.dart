@@ -1,3 +1,8 @@
+import 'package:intl/intl.dart';
+
+/// "Dec 30, 2026", on the reader's calendar.
+String formatDate(DateTime at) => DateFormat.yMMMd().format(at.toLocal());
+
 String formatClockDuration(Duration duration) {
   final safe = duration.isNegative ? Duration.zero : duration;
   final hours = safe.inHours;
@@ -45,6 +50,24 @@ String formatLongRemainingDuration(Duration duration) {
   if (minutes > 0) return '$minutes$minLabel left';
   if (safe.inSeconds > 0) return '${safe.inSeconds}s left';
   return '0mins left';
+}
+
+/// "42% · 5h 10m left", "Finished · 9h" or just the length: how far through
+/// a book is, wherever it is listed.
+String formatProgressLabel({
+  required double fraction,
+  required bool hasStarted,
+  required bool isCompleted,
+  Duration? total,
+  Duration? remaining,
+}) {
+  final length = total == null ? null : formatHumanDuration(total);
+  if (isCompleted) return length == null ? 'Finished' : 'Finished · $length';
+  if (!hasStarted) return length ?? '';
+  final percent = '${(fraction * 100).round()}%';
+  return remaining == null
+      ? percent
+      : '$percent · ${formatHumanDuration(remaining)} left';
 }
 
 String formatFileSize(int bytes) {
